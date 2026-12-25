@@ -1,0 +1,5 @@
+[
+  {"t": 0.10, "type": "key", "name": "l", "cmd": true},
+  {"t": 0.20, "type": "type", "text": "https://example.com/sample-1", "every": 0.01},
+  {"t": 0.80, "type": "tap", "key": "input-download"}
+]
