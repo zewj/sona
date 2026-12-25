@@ -3,6 +3,7 @@
 use crate::{Screen, Ui, banner, history, input, queue, results, settings, theme};
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use rune_kit::{Kit, SegmentedControl};
+use sona_core::Command;
 
 const TABS: [(Screen, &str, &str, &str); 3] = [
     (Screen::Queue, "Downloads", "root-tab-queue", "mod+1"),
@@ -114,8 +115,11 @@ fn show(s: &mut Ui, screen: Screen) {
         return;
     }
     s.open_menu = None;
-    if screen == Screen::Settings {
-        s.open_settings();
+    match screen {
+        Screen::Settings => s.open_settings(),
+        // Asks again so files moved since then are marked.
+        Screen::History => s.send(Command::SearchHistory(s.history_search.text.clone())),
+        Screen::Queue => {}
     }
     s.screen = screen;
 }

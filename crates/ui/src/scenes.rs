@@ -139,6 +139,7 @@ fn history(s: &mut Ui) {
             request: request(media(id)),
             path: format!("Sample folder/Sample song {id}.m4a").into(),
             finished_at: 1_767_225_600 - id * 40_000,
+            missing: id == 2,
         })
         .collect();
 }

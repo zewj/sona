@@ -7,7 +7,7 @@ use std::path::Path;
 
 // The names must match what `parse::line` reads.
 const PROGRESS: &str = "download:@p %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta,fragment_index,fragment_count})j";
-const METADATA: &str = "before_dl:@j %(.{id,title,artist,uploader,album,track,track_number,duration,webpage_url,thumbnail,extractor_key})j";
+const METADATA: &str = "before_dl:@j %(.{id,title,artist,uploader,channel,album,track,track_number,duration,webpage_url,thumbnail,extractor_key})j";
 const FILE: &str = "after_move:@f %(filepath)j";
 
 /// Downloads one item into `work`, printing the lines `parse::line` reads.

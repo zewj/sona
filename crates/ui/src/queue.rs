@@ -141,13 +141,13 @@ fn job_row(job: &DownloadJob, k: &Kit) -> El {
         item = item.child(
             rune_kit::Progress::new(p.fraction)
                 .height(3.0)
-                .color(k.c.bg_accent)
+                .color(k.c.text_accent)
                 .build(k)
                 .key(format!("queue-progress-{}", job.id))
                 .label("Download progress"),
         );
     }
-    item.child(el().w_full().h(1.0).mt(4.0).fill(k.c.border_muted))
+    item.child(el().w_full().h(1.0).mt(4.0).fill(k.c.border_base))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,6 +204,10 @@ fn show(s: &mut Ui, id: JobId) {
     else {
         return;
     };
+    show_file(s, &path.clone());
+}
+
+pub fn show_file(s: &mut Ui, path: &Path) {
     if path.exists() {
         reveal(path);
     } else {

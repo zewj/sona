@@ -71,7 +71,7 @@ fn footer(s: &Ui, k: &Kit) -> El {
         .py(12.0)
         .gap(8.0)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_base)
         .child(error.font(k.ty.ui).grow(1.0).shrink().min_w(0.0))
         .child(
             Button::new("Cancel")
@@ -81,7 +81,7 @@ fn footer(s: &Ui, k: &Kit) -> El {
         )
         .child(
             Button::new("Save")
-                .variant(ButtonVariant::Contrast)
+                .variant(ButtonVariant::Submit)
                 .on_press(|s: &mut Ui| s.save_settings())
                 .build(k)
                 .key("settings-save"),
@@ -167,7 +167,6 @@ fn template(s: &Ui, k: &Kit) -> El {
 }
 
 /// Where a sample song would be saved, or what is wrong with the template.
-#[cfg(not(test))]
 fn example(template: &str, format: FormatPreset) -> Result<PathBuf, String> {
     let song = sona_core::MediaMetadata {
         id: "abc123".into(),
@@ -184,11 +183,6 @@ fn example(template: &str, format: FormatPreset) -> Result<PathBuf, String> {
         &song,
         format.extension(),
     ))
-}
-
-#[cfg(test)]
-fn example(template: &str, format: FormatPreset) -> Result<PathBuf, String> {
-    Ok(template.replace("{ext}", format.extension()).into())
 }
 
 fn format(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -315,9 +309,9 @@ fn proxy(s: &Ui, k: &Kit) -> El {
 }
 
 fn tools(s: &Ui, k: &Kit) -> El {
-    let part = Collapsible::new("Use my own yt-dlp and ffmpeg", s.open_menu == Some(TOOLS))
+    let part = Collapsible::new("Use my own yt-dlp and ffmpeg", s.tools_open)
         .key(TOOLS)
-        .on_toggle(|s: &mut Ui| toggle(s, TOOLS))
+        .on_toggle(|s: &mut Ui| s.tools_open = !s.tools_open)
         .child(
             col()
                 .w_full()
@@ -538,7 +532,7 @@ mod tests {
     fn save_stays_in_view_at_the_smallest_window_and_nothing_overflows() {
         let mut rt = open((480.0, 420.0));
         rt.update(|s, _| {
-            s.open_menu = Some(TOOLS);
+            s.tools_open = true;
             s.draft_folder = TextEdit::new("a_very_long_folder_name".repeat(12));
             s.draft.ytdlp_path = Some("another_long_folder_name".repeat(12).into());
             s.draft_error = Some(

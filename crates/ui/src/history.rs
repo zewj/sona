@@ -4,7 +4,6 @@ use crate::Ui;
 use rune::{El, GrowthSpec, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Field, Kit, TextInput};
 use sona_core::{Command, HistoryEntry};
-use std::path::Path;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,7 +54,7 @@ fn list(s: &Ui, k: &Kit) -> El {
         s.history.len(),
         80.0,
         |s: &Ui, i| s.history[i].id.to_string().into(),
-        move |s: &Ui, i| entry_row(&kit, &s.history[i], false, now()),
+        move |s: &Ui, i| entry_row(&kit, &s.history[i], now()),
     );
     let viewport = col()
         .key("history-scroll")
@@ -69,7 +68,7 @@ fn list(s: &Ui, k: &Kit) -> El {
     k.scroll_bar(viewport)
 }
 
-fn entry_row(k: &Kit, entry: &HistoryEntry, missing: bool, now: i64) -> El {
+fn entry_row(k: &Kit, entry: &HistoryEntry, now: i64) -> El {
     let media = &entry.request.media;
     let id = entry.id;
     let title = media.title.clone().unwrap_or_else(|| media.url.clone());
@@ -78,7 +77,7 @@ fn entry_row(k: &Kit, entry: &HistoryEntry, missing: bool, now: i64) -> El {
     about.push(ago(now, entry.finished_at));
 
     let mut actions = row().w_full().gap(4.0).center_y();
-    if missing {
+    if entry.missing {
         actions = actions.child(
             text("File moved or deleted")
                 .font(k.ty.ui)
@@ -89,7 +88,7 @@ fn entry_row(k: &Kit, entry: &HistoryEntry, missing: bool, now: i64) -> El {
         let path = entry.path.clone();
         actions = actions.child(
             small_button("Show in folder")
-                .on_press(move |_: &mut Ui| reveal(&path))
+                .on_press(move |s: &mut Ui| crate::queue::show_file(s, &path))
                 .build(k)
                 .label(format!("Show in folder: {title}"))
                 .key(format!("history-show-{id}")),
@@ -187,10 +186,6 @@ fn empty(k: &Kit, title: &str, detail: String) -> El {
         )
 }
 
-fn reveal(_path: &Path) {
-    // crate::queue::reveal(_path);
-}
-
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -241,6 +236,7 @@ mod tests {
             },
             path: "song.flac".into(),
             finished_at: now() - 3 * 86_400,
+            missing: false,
         }
     }
 
@@ -388,7 +384,13 @@ mod tests {
 
     #[test]
     fn a_missing_file_says_so_and_hides_show_in_folder() {
-        let shown = |_: &(), _: &mut Cx<()>| entry_row(&Kit::neutral(true), &entry(1), true, now());
+        let shown = |_: &(), _: &mut Cx<()>| {
+            let gone = HistoryEntry {
+                missing: true,
+                ..entry(1)
+            };
+            entry_row(&Kit::neutral(true), &gone, now())
+        };
         let mut rt = Runtime::new((), shown, (480.0, 420.0), Env::new(true, 1.0));
         rt.frame(0.0);
         let keys: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();

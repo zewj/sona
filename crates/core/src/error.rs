@@ -23,7 +23,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     pub fn file(path: &std::path::Path, reason: impl ToString) -> Self {
-        Self::File { path: path.display().to_string(), reason: reason.to_string() }
+        Self::File {
+            path: path.display().to_string(),
+            reason: reason.to_string(),
+        }
     }
 
     /// Whether trying again without changing anything could work.

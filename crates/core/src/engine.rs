@@ -802,6 +802,7 @@ mod tests {
                         request: job.request.clone(),
                         path: path.clone(),
                         finished_at: 0,
+                        missing: false,
                     }),
                     _ => None,
                 })

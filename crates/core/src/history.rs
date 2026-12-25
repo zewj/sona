@@ -4,7 +4,7 @@ use crate::{DownloadJob, Error, HistoryEntry, JobId, JobRequest, JobStatus, Resu
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA_VERSION: i64 = 1;
@@ -181,10 +181,12 @@ impl Store {
             .map_err(database)?;
         let entries = query
             .query_map(params![search, HISTORY_LIMIT], |row| {
+                let path = PathBuf::from(row.get::<_, String>("path")?);
                 Ok(HistoryEntry {
                     id: row.get("id")?,
                     request: request(row)?,
-                    path: row.get::<_, String>("path")?.into(),
+                    missing: !path.exists(),
+                    path,
                     finished_at: row.get("finished_at")?,
                 })
             })
@@ -256,7 +258,6 @@ fn now() -> i64 {
 mod tests {
     use super::*;
     use crate::{FormatPreset, MediaMetadata, Progress, Quality};
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     struct TempFolder(PathBuf);

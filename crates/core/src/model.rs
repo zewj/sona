@@ -110,7 +110,10 @@ pub enum JobStatus {
     /// ffmpeg is converting, tagging or adding cover art.
     Converting,
     /// Waiting to try again after a temporary error.
-    Retrying { attempt: u32, in_seconds: u64 },
+    Retrying {
+        attempt: u32,
+        in_seconds: u64,
+    },
     Paused,
     Done(PathBuf),
     Failed(String),
@@ -120,7 +123,10 @@ pub enum JobStatus {
 impl JobStatus {
     /// Holds one of the download slots.
     pub fn is_active(&self) -> bool {
-        matches!(self, Self::Downloading(_) | Self::Converting | Self::Retrying { .. })
+        matches!(
+            self,
+            Self::Downloading(_) | Self::Converting | Self::Retrying { .. }
+        )
     }
 
     /// Nothing more happens unless the user asks.
@@ -151,13 +157,19 @@ pub struct HistoryEntry {
     pub path: PathBuf,
     /// Seconds since 1970, UTC.
     pub finished_at: i64,
+    /// The file was gone when the list was read.
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolStatus {
     /// Checking, downloading or installing, with a message for the user.
     Working(String),
-    Ready { ytdlp: String, ffmpeg: String, warning: Option<String> },
+    Ready {
+        ytdlp: String,
+        ffmpeg: String,
+        warning: Option<String>,
+    },
     Failed(String),
 }
 
@@ -171,7 +183,10 @@ pub enum QueueEvent {
     Tools(ToolStatus),
     /// Links are being looked up, or have finished being looked up.
     Resolving(bool),
-    SearchResults { query: String, results: Vec<MediaMetadata> },
+    SearchResults {
+        query: String,
+        results: Vec<MediaMetadata>,
+    },
     History(Vec<HistoryEntry>),
     ConfigSaved(super::Config),
     /// A problem that belongs to no single job.
@@ -182,7 +197,12 @@ pub enum QueueEvent {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Links, or words to search for, exactly as typed.
-    Submit { text: String, format: FormatPreset, quality: Quality, site: SearchSite },
+    Submit {
+        text: String,
+        format: FormatPreset,
+        quality: Quality,
+        site: SearchSite,
+    },
     Add(JobRequest),
     Pause(JobId),
     Resume(JobId),

@@ -42,6 +42,8 @@ pub struct Ui {
     pub draft_template: TextEdit,
     pub draft_proxy: TextEdit,
     pub draft_error: Option<String>,
+    /// The "Use my own yt-dlp and ffmpeg" part is unfolded.
+    pub tools_open: bool,
 
     /// The key of the open drop-down list, if any.
     pub open_menu: Option<&'static str>,
@@ -68,6 +70,7 @@ impl Ui {
             draft_template: TextEdit::default(),
             draft_proxy: TextEdit::default(),
             draft_error: None,
+            tools_open: false,
             open_menu: None,
             config,
             send: Rc::new(send),
@@ -329,6 +332,7 @@ mod tests {
             request: request(),
             path: "a.mp3".into(),
             finished_at: 0,
+            missing: false,
         };
         ui.history = vec![entry(1), entry(2)];
         apply_twice(&mut ui, QueueEvent::History(vec![entry(3)]));

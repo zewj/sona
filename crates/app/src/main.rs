@@ -111,6 +111,8 @@ fn main() {
     let app = App::new(AppSpec {
         min_size: Some((480.0, 420.0)),
         scenes: sona_ui::scenes::SCENES,
+        families: sona_ui::theme::FONT_FAMILIES,
+        on_key: Some(sona_ui::root::on_key),
         ..AppSpec::new("Sona", (720.0, 640.0), new_ui, sona_ui::view)
     });
     let window = app.handle();
