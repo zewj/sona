@@ -80,6 +80,8 @@ A name needs `{title}` or `{id}`, and must end in `.{ext}`. Fields without a val
 
 Run the tests with `cargo test --workspace`.
 
+To check the engine against the real sites, run `cargo run -p sona-core --example live -- <empty folder>`. It installs yt-dlp and ffmpeg there, downloads a few songs, a playlist and a video, and tests pausing, resuming and quitting. It takes about a minute.
+
 ### Checking the window without opening it
 
 Debug builds can draw the window off screen. These runs don't start the engine or read your downloads and settings:
