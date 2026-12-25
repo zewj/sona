@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use rune::{App, AppHandle, AppSpec};
+use rune::{App, AppHandle, AppSpec, ImageCache};
 use sona_core::config::Paths;
 use sona_core::{Command, Config, Engine};
 use sona_ui::Ui;
@@ -111,9 +111,12 @@ fn main() {
     let app = App::new(AppSpec {
         min_size: Some((480.0, 420.0)),
         scenes: sona_ui::scenes::SCENES,
+        fonts: sona_ui::theme::FONTS,
         families: sona_ui::theme::FONT_FAMILIES,
+        setup: Some(|ui, waker| ui.covers.images = Some(ImageCache::new(waker))),
+        poll: Some(Ui::poll),
         on_key: Some(sona_ui::root::on_key),
-        ..AppSpec::new("Sona", (720.0, 640.0), new_ui, sona_ui::view)
+        ..AppSpec::new("Sona", (1040.0, 720.0), new_ui, sona_ui::view)
     });
     let window = app.handle();
     // Headless runs skip on_ready, which keeps them away from the user's downloads.

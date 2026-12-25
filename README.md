@@ -4,13 +4,30 @@ A desktop app for downloading music and video. It uses [yt-dlp](https://github.c
 
 Download only what you have the right to: your own uploads, music you bought, or work whose license allows it.
 
+![The queue, with sample songs](docs/queue.png)
+
 ## What it does
 
 - Takes links to tracks, albums and playlists from YouTube, SoundCloud and Bandcamp, or words to search for on YouTube or SoundCloud.
 - Saves M4A, MP3, Opus, FLAC or MP4 video. M4A, MP3 and Opus have a bitrate setting. FLAC made from a compressed stream is larger but sounds no better.
 - Runs up to 8 downloads at once. Each can be paused, resumed, cancelled or retried.
 - Adds the title, artist, album, track number and cover art when the site provides them.
-- Keeps a searchable history of finished downloads.
+- Keeps a searchable library of finished downloads, as a list or as covers, and groups songs that came from the same playlist.
+
+## Shortcuts
+
+Use Cmd in place of Ctrl on macOS.
+
+| Keys | Action |
+| --- | --- |
+| `/` or `Ctrl+L` | Go to the link box |
+| `Ctrl+V` | Paste a link, from any screen |
+| `Enter` | Add the link, or search for the words |
+| `Esc` | Clear the box, close the results, or leave the settings |
+| `Ctrl+1` to `Ctrl+4` | Queue, Library, Playlists, Settings |
+| `Ctrl+B` | Fold the sidebar |
+
+You can also drop a link on the window.
 
 ## Platforms
 
@@ -78,6 +95,8 @@ A name needs `{title}` or `{id}`, and must end in `.{ext}`. Fields without a val
 | `crates/ui` | State and views |
 | `crates/app` | Starts the engine and opens the window |
 
+[DESIGN.md](DESIGN.md) has the colours, layout and components of the window.
+
 Run the tests with `cargo test --workspace`.
 
 To check the engine against the real sites, run `cargo run -p sona-core --example live -- <empty folder>`. It installs yt-dlp and ffmpeg there, downloads a few songs, a playlist and a video, and tests pausing, resuming and quitting. It takes about a minute.
@@ -121,4 +140,4 @@ Only `crates/ui` and `crates/app` use Rune.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled fonts, [Inter](crates/ui/assets/Inter-LICENSE.txt) and [JetBrains Mono](crates/ui/assets/JetBrainsMono-LICENSE.txt), use the SIL Open Font License.

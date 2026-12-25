@@ -2,7 +2,7 @@
 
 use crate::state::Search;
 use crate::{Screen, Ui};
-use rune::TextEdit;
+use rune::{Pixels, TextEdit};
 use sona_core::{
     Config, DownloadJob, FormatPreset, HistoryEntry, JobId, JobRequest, JobStatus, MediaMetadata,
     Progress, Quality, SearchSite, ToolStatus,
@@ -19,8 +19,16 @@ pub const SCENES: &[Scene] = &[
     ("problem", problem),
     ("installing", installing),
     ("tools-failed", tools_failed),
+    ("missing-ffmpeg", missing_ffmpeg),
     ("history", history),
     ("history-empty", history_empty),
+    ("library-grid", library_grid),
+    ("playlists", playlists),
+    ("playlists-empty", playlists_empty),
+    ("typed-link", typed_link),
+    ("typed-words", typed_words),
+    ("folded", folded),
+    ("toast", toast),
     ("settings", settings),
     ("settings-error", settings_error),
 ];
@@ -32,6 +40,15 @@ fn empty(s: &mut Ui) {
     s.search = None;
     s.problem = None;
     s.resolving = false;
+    s.input = TextEdit::default();
+    s.sidebar_folded = false;
+    s.grid = false;
+    s.open_playlist = None;
+    s.toast = None;
+    s.covers.samples = (1..=12)
+        .filter(|n| n % 4 != 0)
+        .map(|n| (thumbnail(n), sample_cover(n)))
+        .collect();
     s.tools = ToolStatus::Ready {
         ytdlp: "2026.01.01".into(),
         ffmpeg: "8.0".into(),
@@ -131,6 +148,87 @@ fn tools_failed(s: &mut Ui) {
     );
 }
 
+fn missing_ffmpeg(s: &mut Ui) {
+    active(s);
+    s.tools = ToolStatus::Failed(
+        "ffmpeg is missing and couldn't be downloaded. Check your internet connection, then try again."
+            .into(),
+    );
+}
+
+fn library_grid(s: &mut Ui) {
+    history(s);
+    s.grid = true;
+}
+
+fn playlists(s: &mut Ui) {
+    history(s);
+    s.screen = Screen::Playlists;
+    for (i, entry) in s.history.iter_mut().enumerate() {
+        let name = ["Sample playlist", "Sample album"].get(i / 4);
+        entry.request.media.playlist = name.map(|name| (*name).into());
+    }
+    s.jobs = vec![
+        job(20, media(20), downloading()),
+        job(21, media(21), JobStatus::Failed("Sample error.".into())),
+    ];
+    for job in &mut s.jobs {
+        job.request.media.playlist = Some("Sample playlist".into());
+    }
+    s.open_playlist = Some("Sample playlist".into());
+}
+
+fn playlists_empty(s: &mut Ui) {
+    empty(s);
+    s.screen = Screen::Playlists;
+}
+
+fn typed_link(s: &mut Ui) {
+    empty(s);
+    s.input = TextEdit::new("https://soundcloud.com/sample-artist/sample-song");
+}
+
+fn typed_words(s: &mut Ui) {
+    empty(s);
+    s.input = TextEdit::new("sample song");
+}
+
+fn folded(s: &mut Ui) {
+    active(s);
+    s.sidebar_folded = true;
+}
+
+fn toast(s: &mut Ui) {
+    history(s);
+    s.toast = Some(("Added to the queue".into(), f64::INFINITY));
+}
+
+fn thumbnail(n: JobId) -> String {
+    format!("https://example.com/sample-{n}.jpg")
+}
+
+/// A plain drawing, so that no real artwork is shipped.
+fn sample_cover(n: JobId) -> Pixels {
+    const SIZE: u32 = 64;
+    let tones = [[52, 58, 74], [94, 74, 62], [58, 82, 78], [84, 66, 88]];
+    let tone: [u32; 3] = tones[n as usize % tones.len()];
+    let ring = 14 + (n as i32 % 4) * 4;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = (x as i32 - 32, y as i32 - 32);
+            let lit = if dx * dx + dy * dy < ring * ring {
+                60
+            } else {
+                y / 2
+            };
+            rgba.extend(tone.map(|c| (c + lit) as u8));
+            rgba.push(255);
+        }
+    }
+    Pixels::from_rgba(SIZE, SIZE, rgba)
+}
+
 fn history(s: &mut Ui) {
     history_empty(s);
     s.history = (1..=12)
@@ -193,13 +291,18 @@ fn downloading() -> JobStatus {
 fn media(n: JobId) -> MediaMetadata {
     MediaMetadata {
         id: format!("sample-{n}"),
-        url: format!("https://example.com/sample-{n}"),
+        url: match n % 3 {
+            0 => format!("https://soundcloud.com/sample/{n}"),
+            1 => format!("https://www.youtube.com/watch?v=sample{n}"),
+            _ => format!("https://sample.bandcamp.com/track/{n}"),
+        },
         title: Some(format!("Sample song {n}")),
         artist: Some("Sample artist".into()),
         album: Some("Sample album".into()),
         track: u32::try_from(n).ok(),
         seconds: Some(180.0 + n as f64),
-        thumbnail: None,
+        thumbnail: Some(thumbnail(n)),
+        playlist: None,
         site: "YouTube".into(),
     }
 }
@@ -232,7 +335,10 @@ mod tests {
             fill(&mut s);
             assert_eq!(
                 s.screen == Screen::History,
-                name.starts_with("history"),
+                matches!(
+                    *name,
+                    "history" | "history-empty" | "library-grid" | "toast"
+                ),
                 "{name}"
             );
             assert_eq!(

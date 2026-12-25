@@ -1,15 +1,23 @@
-use rune::TextEdit;
+use crate::components::COVER_POINTS;
+use rune::{ImageCache, Pixels, TextEdit, Tx};
 use sona_core::{
     Command, Config, DownloadJob, FormatPreset, HistoryEntry, JobId, MediaMetadata, Quality,
     QueueEvent, ToolStatus,
 };
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
+
+/// How long a confirmation stays, in seconds.
+const TOAST: f64 = 3.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Screen {
     #[default]
     Queue,
     History,
+    Playlists,
     Settings,
 }
 
@@ -17,6 +25,29 @@ pub enum Screen {
 pub struct Search {
     pub query: String,
     pub results: Vec<MediaMetadata>,
+}
+
+/// Cover images by their web address.
+#[derive(Default)]
+pub struct Covers {
+    /// Set once the window exists. Decodes each saved cover while something draws it.
+    pub images: Option<ImageCache>,
+    pub saved: HashMap<String, PathBuf>,
+    /// Drawn by the sample scenes, which have no files.
+    pub samples: HashMap<String, Pixels>,
+}
+
+impl Covers {
+    pub fn get(&self, url: &str) -> Option<Pixels> {
+        if let Some(sample) = self.samples.get(url) {
+            return Some(sample.clone());
+        }
+        let image = self
+            .images
+            .as_ref()?
+            .file_scaled(self.saved.get(url)?, COVER_POINTS, 2.0);
+        image.error().is_none().then(|| image.pixels().clone())
+    }
 }
 
 /// Everything the window shows.
@@ -48,6 +79,17 @@ pub struct Ui {
     /// The key of the open drop-down list, if any.
     pub open_menu: Option<&'static str>,
 
+    pub covers: Covers,
+    pub sidebar_folded: bool,
+    /// The library shows covers instead of a list.
+    pub grid: bool,
+    /// The playlist whose songs are listed.
+    pub open_playlist: Option<String>,
+    /// Something is being dragged over the window.
+    pub dropping: bool,
+    /// A short confirmation, and when it goes away.
+    pub toast: Option<(String, f64)>,
+
     send: Rc<dyn Fn(Command)>,
 }
 
@@ -72,6 +114,12 @@ impl Ui {
             draft_error: None,
             tools_open: false,
             open_menu: None,
+            covers: Covers::default(),
+            sidebar_folded: false,
+            grid: false,
+            open_playlist: None,
+            dropping: false,
+            toast: None,
             config,
             send: Rc::new(send),
         }
@@ -94,9 +142,18 @@ impl Ui {
             QueueEvent::Status(id, status) => self
                 .job_mut(id)
                 .is_some_and(|job| replace(&mut job.status, status)),
-            QueueEvent::Metadata(id, media) => self
-                .job_mut(id)
-                .is_some_and(|job| replace(&mut job.request.media, media)),
+            QueueEvent::Metadata(id, media) => {
+                let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) else {
+                    return false;
+                };
+                // YouTube signs its image addresses, so the same cover can get a new one.
+                let known = job.request.media.thumbnail.as_ref();
+                let known = known.and_then(|url| self.covers.saved.get(url).cloned());
+                if let (Some(path), Some(url)) = (known, &media.thumbnail) {
+                    self.covers.saved.entry(url.clone()).or_insert(path);
+                }
+                replace(&mut job.request.media, media)
+            }
             QueueEvent::Removed(id) => {
                 let before = self.jobs.len();
                 self.jobs.retain(|job| job.id != id);
@@ -112,6 +169,9 @@ impl Ui {
                 let format = replace(&mut self.format, config.format);
                 let quality = replace(&mut self.quality, config.quality);
                 replace(&mut self.config, config) || format || quality
+            }
+            QueueEvent::Art { url, path } => {
+                self.covers.saved.insert(url, path.clone()) != Some(path)
             }
             QueueEvent::Problem(problem) => replace(&mut self.problem, Some(problem)),
         }
@@ -135,6 +195,26 @@ impl Ui {
         self.input.clear();
         self.search = None;
         self.problem = None;
+        self.screen = Screen::Queue;
+    }
+
+    pub fn toggle_menu(&mut self, key: &'static str) {
+        self.open_menu = (self.open_menu != Some(key)).then_some(key);
+    }
+
+    /// Confirms something whose effect isn't on screen.
+    pub fn say(&mut self, words: impl Into<String>, tx: &mut Tx) {
+        self.toast = Some((words.into(), tx.clock() + TOAST));
+        tx.wake_after(Duration::from_secs_f64(TOAST));
+    }
+
+    /// For `AppSpec::poll`. Returns whether anything visible changed.
+    pub fn poll(&mut self, now: f64, _: &mut Tx) -> bool {
+        let over = self.toast.as_ref().is_some_and(|(_, end)| now >= *end);
+        if over {
+            self.toast = None;
+        }
+        over
     }
 
     /// Fills the settings draft from the saved config.

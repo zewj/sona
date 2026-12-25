@@ -1,12 +1,13 @@
-//! Tool status, and problems that belong to no single job.
+//! Problems that belong to no single song, and the state of yt-dlp and ffmpeg.
 
 use crate::Ui;
-use rune::{El, col, el, row, text};
+use crate::theme::Theme;
+use rune::{El, Transition, col, row, text};
 use rune_kit::{Button, Callout, Kit, Spinner};
 use sona_core::{Command, ToolStatus};
 
-/// `layer` takes anything that floats above the window, such as open drop-down lists.
-pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
+pub fn view(s: &Ui, t: &Theme) -> El {
+    let k = &t.kit;
     let problem = s.problem.as_ref().map(|message| {
         let dismiss = Button::new("Dismiss")
             .on_press(|s: &mut Ui| s.problem = None)
@@ -16,7 +17,7 @@ pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
     });
     let tools = match &s.tools {
         ToolStatus::Ready { .. } => None,
-        ToolStatus::Working(message) => Some(working(k, message)),
+        ToolStatus::Working(message) => Some(working(t, message)),
         ToolStatus::Failed(message) => {
             let retry = Button::new("Try again")
                 .on_press(|s: &mut Ui| s.send(Command::RetryTools))
@@ -25,14 +26,24 @@ pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
             Some(error(k, message, retry).key("banner-tools-failed"))
         }
     };
-    if problem.is_none() && tools.is_none() {
-        return el();
-    }
+    let shown: Vec<El> = problem
+        .into_iter()
+        .chain(tools)
+        .map(|line| line.transition(Transition::opacity()))
+        .collect();
+    // Always present, so it can fold away instead of vanishing.
     col()
-        .key("banner")
         .w_full()
-        .gap(8.0)
-        .children(problem.into_iter().chain(tools).collect::<Vec<_>>())
+        .animated_height_auto(!shown.is_empty(), t.motion.panel)
+        .children((!shown.is_empty()).then(|| {
+            col()
+                .key("banner")
+                .w_full()
+                .px(t.space.lg)
+                .pt(t.space.md)
+                .gap(t.space.sm)
+                .children(shown)
+        }))
 }
 
 fn error(k: &Kit, message: &str, action: El) -> El {
@@ -45,61 +56,30 @@ fn error(k: &Kit, message: &str, action: El) -> El {
         .build(k)
 }
 
-fn working(k: &Kit, message: &str) -> El {
+fn working(t: &Theme, message: &str) -> El {
     row()
         .key("banner-working")
         .role("status")
         .label(message)
         .w_full()
-        .gap(8.0)
+        .gap(t.space.sm)
         .center_y()
         .child(
             Spinner::new()
-                .size(k.text_size(14.0))
-                .color(k.c.icon_muted)
-                .build(k)
+                .size(14.0)
+                .color(t.c.accent)
+                .build(&t.kit)
                 .a11y_hidden(),
         )
         .child(
             text(message)
-                .font(k.ty.small)
-                .color(k.c.text_muted)
+                .font(t.ty.small)
+                .color(t.c.text_secondary)
                 .wrap()
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0),
         )
-}
-
-/// The quiet line at the bottom of the window. Empty until the tools are ready.
-pub fn versions(s: &Ui, k: &Kit) -> El {
-    let ToolStatus::Ready {
-        ytdlp,
-        ffmpeg,
-        warning,
-    } = &s.tools
-    else {
-        return el();
-    };
-    let line = |content: String| {
-        text(content)
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .wrap()
-            .w_full()
-    };
-    let mut footer = col()
-        .key("banner-versions")
-        .w_full()
-        .child(line(format!("yt-dlp {ytdlp}, ffmpeg {ffmpeg}")).key("banner-versions-line"));
-    if let Some(warning) = warning {
-        footer = footer.child(
-            line(format!("Warning: {warning}"))
-                .key("banner-warning")
-                .role("status"),
-        );
-    }
-    footer
 }
 
 #[cfg(test)]
@@ -130,12 +110,7 @@ pub(crate) mod tests {
     }
 
     fn app(s: &Ui, _: &mut Cx<Ui>) -> El {
-        let k = Kit::neutral(true);
-        col()
-            .w_full()
-            .padding(12.0)
-            .child(view(s, &k, &mut Vec::new()))
-            .child(versions(s, &k))
+        col().w_full().child(view(s, crate::theme::theme()))
     }
 
     fn runtime(
@@ -208,20 +183,11 @@ pub(crate) mod tests {
             role_and_name(&rt, "banner-working"),
             ("status", "Downloading ffmpeg".into())
         );
-        assert!(rt.find("banner-versions").is_none());
     }
 
     #[test]
-    fn versions_and_warning_show_in_the_footer_only() {
+    fn nothing_shows_while_all_is_well() {
         let (rt, _) = runtime(ready(Some("yt-dlp is out of date.")), None);
         assert!(rt.find("banner").is_none());
-        assert_eq!(
-            role_and_name(&rt, "banner-versions-line").1,
-            "yt-dlp 2026.12.12, ffmpeg 9.1"
-        );
-        assert_eq!(
-            role_and_name(&rt, "banner-warning").1,
-            "Warning: yt-dlp is out of date."
-        );
     }
 }

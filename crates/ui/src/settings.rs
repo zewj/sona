@@ -1,11 +1,14 @@
-//! The settings screen.
+//! The settings screen. Edits are a draft until they are saved.
 
+use crate::components::{card, scrolling, status_dot};
+use crate::sidebar::health;
+use crate::theme::Theme;
 use crate::{Screen, Ui};
-use rune::{El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Collapsible, Field, Kit, Select, SelectAppearance, TextInput,
+    Button, ButtonVariant, Collapsible, Field, Kit, Select, SelectAppearance, Slider, TextInput,
 };
-use sona_core::{FormatPreset, Quality, SearchSite};
+use sona_core::{Command, FormatPreset, Quality, SearchSite, ToolStatus};
 use std::path::{Path, PathBuf};
 
 const SITES: [(SearchSite, &str); 2] = [
@@ -15,19 +18,31 @@ const SITES: [(SearchSite, &str); 2] = [
 const TOOLS: &str = "settings-tools";
 
 /// `layer` takes anything that floats above the window, such as open drop-down lists.
-pub fn view(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn view(s: &Ui, t: &Theme, layer: &mut Vec<El>) -> El {
+    let k = &t.kit;
     let form = col()
         .w_full()
-        .max_w(560.0)
-        .gap(20.0)
-        .child(folder(s, k))
-        .child(template(s, k))
-        .child(format(s, k, layer))
-        .child(quality(s, k, layer))
-        .child(site(s, k, layer))
-        .child(at_once(s, k, layer))
-        .child(proxy(s, k))
-        .child(tools(s, k));
+        .max_w(680.0)
+        .px(t.space.lg)
+        .py(t.space.lg)
+        .gap(t.space.lg)
+        .child(group(t, "Saving").child(folder(s, k)).child(template(s, t)))
+        .child(
+            group(t, "New downloads")
+                .child(
+                    row()
+                        .w_full()
+                        .gap(t.space.md)
+                        .items_start()
+                        .child(half(format(s, k, layer)))
+                        .child(half(quality(s, k, layer))),
+                )
+                .child(site(s, k, layer))
+                .child(at_once(s, t)),
+        )
+        .child(group(t, "Connection").child(proxy(s, k)))
+        .child(tools(s, t));
+    let form = col().w_full().items_center().child(form);
 
     col()
         .key("settings")
@@ -35,18 +50,19 @@ pub fn view(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .on_escape(|s: &mut Ui, _: &mut Tx| cancel(s))
-        .child(
-            col()
-                .key("settings-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .px(20.0)
-                .py(16.0)
-                .child(form),
-        )
+        .child(scrolling(t, "settings-scroll", form))
         .child(footer(s, k))
+}
+
+fn half(field: El) -> El {
+    col().flex_basis(0.0).grow(1.0).min_w(0.0).child(field)
+}
+
+fn group(t: &Theme, name: &str) -> El {
+    card(t)
+        .padding(t.space.lg)
+        .gap(t.space.lg)
+        .child(text(name).role("heading").font(t.ty.title).color(t.c.text))
 }
 
 fn cancel(s: &mut Ui) {
@@ -67,7 +83,7 @@ fn footer(s: &Ui, k: &Kit) -> El {
     row()
         .key("settings-footer")
         .w_full()
-        .px(20.0)
+        .px(16.0)
         .py(12.0)
         .gap(8.0)
         .center_y()
@@ -127,22 +143,12 @@ fn folder(s: &Ui, k: &Kit) -> El {
         .build(k)
 }
 
-fn template(s: &Ui, k: &Kit) -> El {
-    let template = s.draft_template.text.trim();
-    let hint = match example(template, s.draft.format) {
-        Ok(path) => format!(
-            "Example: {}",
-            Path::new(s.draft_folder.text.trim()).join(path).display()
-        ),
-        Err(problem) => problem,
-    };
-    let note = |key: &str, words: String| {
-        text(words)
-            .key(key)
-            .w_full()
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .wrap_anywhere()
+fn template(s: &Ui, t: &Theme) -> El {
+    let k = &t.kit;
+    let folder = Path::new(s.draft_folder.text.trim());
+    let (words, color) = match example(s.draft_template.text.trim(), s.draft.format) {
+        Ok(path) => (folder.join(path).display().to_string(), t.c.text),
+        Err(problem) => (problem, t.c.danger),
     };
     let field = Field::new()
         .label("File name")
@@ -155,15 +161,39 @@ fn template(s: &Ui, k: &Kit) -> El {
                 .key("settings-template"),
         )
         .build(k);
+    let preview = col()
+        .w_full()
+        .px(t.space.md)
+        .py(t.space.sm)
+        .gap(t.space.xs)
+        .radius(t.radius.control)
+        .fill(t.c.canvas)
+        .child(
+            text("A song would be saved as")
+                .font(t.ty.small)
+                .color(t.c.text_muted),
+        )
+        .child(
+            text(words)
+                .key("settings-example")
+                .w_full()
+                .font(t.ty.number)
+                .color(color)
+                .wrap_anywhere(),
+        );
     col()
         .w_full()
-        .gap(6.0)
+        .gap(t.space.sm)
         .child(field)
-        .child(note("settings-example", hint))
-        .child(note(
-            "settings-fields",
-            "You can use {artist}, {album}, {track}, {title}, {id}, {site} and {ext}.".into(),
-        ))
+        .child(preview)
+        .child(
+            text("You can use {artist}, {album}, {track}, {title}, {id}, {site} and {ext}.")
+                .key("settings-fields")
+                .w_full()
+                .font(t.ty.small)
+                .color(t.c.text_muted)
+                .wrap(),
+        )
 }
 
 /// Where a sample song would be saved, or what is wrong with the template.
@@ -238,20 +268,39 @@ fn site(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k)
 }
 
-fn at_once(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
-    let options: [_; 8] = std::array::from_fn(|i| (i + 1, (i + 1).to_string()));
-    let menu = select(
-        s,
-        "settings-at-once",
-        "Downloads at once",
-        options,
-        s.draft.max_downloads,
-        |s, count| s.draft.max_downloads = count,
-    );
-    Field::new()
+fn at_once(s: &Ui, t: &Theme) -> El {
+    let count = s.draft.max_downloads;
+    let slider = Slider::new("settings-at-once", count as f32)
+        .range(1.0..=8.0)
+        .step(1.0)
         .label("Downloads at once")
-        .control(menu.build(k, layer))
-        .build(k)
+        .hide_label()
+        .fill()
+        .value_text(count.to_string())
+        .on_change(|s: &mut Ui, value, _| s.draft.max_downloads = value.round() as usize)
+        .build(&t.kit);
+    col()
+        .w_full()
+        .gap(t.space.sm)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(
+                    text("Downloads at once")
+                        .font(t.kit.ty.ui_medium)
+                        .color(t.c.text)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(count.to_string())
+                        .font(t.ty.number)
+                        .color(t.c.accent)
+                        .a11y_hidden(),
+                ),
+        )
+        .child(slider)
 }
 
 fn select<T: Copy + PartialEq + 'static, const N: usize>(
@@ -266,6 +315,7 @@ fn select<T: Copy + PartialEq + 'static, const N: usize>(
     Select::new(key, &names)
         .label(label)
         .appearance(SelectAppearance::Field)
+        .fill()
         .match_trigger_width()
         .current(
             options
@@ -274,7 +324,7 @@ fn select<T: Copy + PartialEq + 'static, const N: usize>(
                 .map(|(_, name)| name.as_str()),
         )
         .open(s.open_menu == Some(key))
-        .on_toggle(move |s: &mut Ui| toggle(s, key))
+        .on_toggle(move |s: &mut Ui| s.toggle_menu(key))
         .on_close(|s: &mut Ui| s.open_menu = None)
         .on_choose(move |s: &mut Ui, picked: &str, _: &mut Tx| {
             if let Some((value, _)) = options.iter().find(|(_, name)| name == picked) {
@@ -282,14 +332,6 @@ fn select<T: Copy + PartialEq + 'static, const N: usize>(
             }
             s.open_menu = None;
         })
-}
-
-fn toggle(s: &mut Ui, key: &'static str) {
-    s.open_menu = if s.open_menu == Some(key) {
-        None
-    } else {
-        Some(key)
-    };
 }
 
 fn proxy(s: &Ui, k: &Kit) -> El {
@@ -308,15 +350,38 @@ fn proxy(s: &Ui, k: &Kit) -> El {
         .build(k)
 }
 
-fn tools(s: &Ui, k: &Kit) -> El {
-    let part = Collapsible::new("Use my own yt-dlp and ffmpeg", s.tools_open)
+fn tools(s: &Ui, t: &Theme) -> El {
+    let k = &t.kit;
+    let state = ["yt-dlp", "ffmpeg"].map(|name| {
+        let (health, words) = health(&s.tools, name);
+        row()
+            .gap(t.space.sm)
+            .center_y()
+            .child(status_dot(t, health))
+            .child(text(name).font(t.ty.label).color(t.c.text))
+            .child(
+                text(words.to_owned())
+                    .font(t.ty.number)
+                    .color(t.c.text_secondary),
+            )
+    });
+    let note = match &s.tools {
+        ToolStatus::Ready { warning, .. } => warning.as_deref(),
+        ToolStatus::Working(message) | ToolStatus::Failed(message) => Some(message.as_str()),
+    };
+    let note = note.unwrap_or("Sona installs both and keeps them up to date.");
+    let check = Button::new("Check again")
+        .on_press(|s: &mut Ui| s.send(Command::RetryTools))
+        .build(k)
+        .key("settings-tools-check");
+    let own = Collapsible::new("Use my own yt-dlp and ffmpeg", s.tools_open)
         .key(TOOLS)
         .on_toggle(|s: &mut Ui| s.tools_open = !s.tools_open)
         .child(
             col()
                 .w_full()
-                .gap(16.0)
-                .py(12.0)
+                .gap(t.space.lg)
+                .py(t.space.md)
                 .child(tool(k, "yt-dlp", &s.draft.ytdlp_path, |s| {
                     &mut s.draft.ytdlp_path
                 }))
@@ -324,7 +389,31 @@ fn tools(s: &Ui, k: &Kit) -> El {
                     &mut s.draft.ffmpeg_path
                 })),
         );
-    part.build(k)
+    group(t, "Download tools")
+        .child(
+            row()
+                .w_full()
+                .gap(t.space.md)
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(t.space.xs)
+                        .children(state)
+                        .child(
+                            text(note.to_owned())
+                                .key("settings-tools-note")
+                                .font(t.ty.small)
+                                .color(t.c.text_secondary)
+                                .w_full()
+                                .wrap(),
+                        ),
+                )
+                .child(check),
+        )
+        .child(own.build(k))
 }
 
 fn tool(
@@ -398,10 +487,9 @@ mod tests {
     }
 
     fn window(s: &Ui, _: &mut Cx<Ui>) -> El {
-        let k = Kit::neutral(true);
         let mut layer = Vec::new();
         let body = match s.screen {
-            Screen::Settings => view(s, &k, &mut layer),
+            Screen::Settings => view(s, crate::theme::theme(), &mut layer),
             _ => text("queue").key("queue"),
         };
         col().w_full().h_full().child(body).children(layer)
@@ -474,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_choice_changes_only_the_draft_and_escape_closes_the_list_first() {
-        let mut rt = open((640.0, 900.0));
+        let mut rt = open((640.0, 1400.0));
         press(&mut rt, "settings-format-trigger");
         assert_eq!(rt.state.open_menu, Some("settings-format"));
         escape(&mut rt);
@@ -490,10 +578,14 @@ mod tests {
         assert_eq!(rt.state.config.format, FormatPreset::M4a);
         assert!(words(&rt, "settings-example").ends_with(".flac"));
 
-        press(&mut rt, "settings-at-once-trigger");
-        rt.click_by_role("option", "5");
+        rt.update(|_, tx| tx.focus("settings-at-once", true));
         settle(&mut rt);
-        assert_eq!(rt.state.draft.max_downloads, 5);
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.draft.max_downloads, 4);
     }
 
     #[test]
@@ -516,7 +608,7 @@ mod tests {
 
     #[test]
     fn own_tools_can_be_picked_and_cleared() {
-        let mut rt = open((640.0, 1000.0));
+        let mut rt = open((640.0, 1400.0));
         assert!(rt.find("settings-yt-dlp-choose").is_none());
         press(&mut rt, "settings-tools-trigger");
         press(&mut rt, "settings-yt-dlp-choose");

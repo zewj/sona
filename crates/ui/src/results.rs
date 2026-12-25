@@ -1,29 +1,34 @@
 //! Search results to pick from.
 
 use crate::Ui;
+use crate::components::{TrackRow, cover, empty_state, icon_button, icons, waveform};
+use crate::queue::duration;
+use crate::source::Source;
+use crate::theme::Theme;
 use rune::{El, LiveRegion, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Button;
 use sona_core::{Command, JobRequest, MediaMetadata};
 
 const SHOWN: usize = 5;
 
-/// `layer` takes anything that floats above the window, such as open drop-down lists.
-pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
+pub fn view(s: &Ui, t: &Theme, narrow: bool) -> El {
     let Some(search) = &s.search else { return el() };
 
     let heading = format!("Results for {}", search.query);
     let header = row()
         .key("results-header")
         .w_full()
-        .gap(12.0)
+        .h(52.0)
+        .px(t.space.lg)
+        .gap(t.space.md)
         .center_y()
         .child(
             text(heading.clone())
                 .key("results-heading")
                 .role("heading")
                 .live_region(LiveRegion::Polite)
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
+                .font(t.ty.title)
+                .color(t.c.text)
                 .truncate()
                 .help_when_truncated(heading)
                 .grow(1.0)
@@ -31,126 +36,84 @@ pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
                 .min_w(0.0),
         )
         .child(
-            Button::new("Close")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut Ui| s.search = None)
-                .build(k)
-                .key("results-close")
-                .label("Close search results"),
+            icon_button(t, &icons::CLOSE, "Close search results", |s, _| {
+                s.search = None
+            })
+            .key("results-close")
+            .help("Close"),
         );
 
-    let body = if search.results.is_empty() {
-        text("Nothing found. Check the spelling, try fewer words, or paste a link instead.")
-            .key("results-empty")
-            .role("status")
-            .font(k.ty.ui)
-            .color(k.c.text_muted)
-            .wrap()
-            .w_full()
-    } else {
-        col()
-            .key("results-list")
-            .role("list")
-            .w_full()
-            .gap(8.0)
-            .children(
-                search
-                    .results
-                    .iter()
-                    .take(SHOWN)
-                    .enumerate()
-                    .map(|(i, media)| item(s, k, i, media))
-                    .collect::<Vec<_>>(),
+    let page = col().key("results").w_full().child(header);
+    if search.results.is_empty() {
+        return page.child(
+            empty_state(
+                t,
+                "Nothing found",
+                "Check the spelling, try fewer words, or paste a link instead.",
+                waveform(t),
             )
-    };
-
-    col()
-        .key("results")
+            .key("results-empty")
+            .role("status"),
+        );
+    }
+    let rows = search.results.iter().take(SHOWN).enumerate();
+    let list = col()
+        .key("results-list")
+        .role("list")
         .w_full()
-        .gap(8.0)
-        .child(header)
-        .child(body)
+        .px(t.space.lg)
+        .pb(t.space.sm)
+        .gap(t.space.sm)
+        .children(
+            rows.map(|(i, media)| item(s, t, i, media, narrow))
+                .collect::<Vec<_>>(),
+        );
+    page.child(list)
 }
 
-fn item(s: &Ui, k: &Kit, i: usize, media: &MediaMetadata) -> El {
+fn item(s: &Ui, t: &Theme, i: usize, media: &MediaMetadata, narrow: bool) -> El {
     let title = media.title.as_deref().unwrap_or(&media.url).to_owned();
     let added = s.jobs.iter().any(|job| job.request.media.url == media.url);
-
-    let mut details = row().w_full().gap(8.0);
-    if let Some(artist) = &media.artist {
-        details = details.child(
-            text(artist.clone())
-                .key(format!("results-artist-{i}"))
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        );
-    }
-    if let Some(length) = media.seconds.and_then(length) {
-        details = details.child(
-            text(length)
-                .key(format!("results-length-{i}"))
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        );
-    }
-
     let request = JobRequest {
         media: media.clone(),
         format: s.format,
         quality: s.quality,
     };
     // Still focusable once added, so keyboard focus isn't lost.
-    let button = Button::new(if added { "Added" } else { "Download" })
+    let button = Button::new(if added { "Added" } else { "Add" })
         .aria_disabled(added)
         .on_press(move |s: &mut Ui| s.send(Command::Add(request.clone())))
-        .build(k)
-        .key(format!("results-download-{i}"))
+        .build(&t.kit)
+        .key(format!("results-add-{i}"))
         .label(if added {
             format!("Added {title}")
         } else {
-            format!("Download {title}")
+            format!("Add {title}")
         });
-
-    row()
-        .key(format!("results-item-{i}"))
-        .role("listitem")
-        .w_full()
-        .gap(12.0)
-        .center_y()
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(
-                    text(title.clone())
-                        .key(format!("results-title-{i}"))
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .help_when_truncated(title)
-                        .w_full(),
-                )
-                .child(details),
-        )
-        .child(button)
+    let mut line = TrackRow::new(
+        cover(s, t, media, 48.0, true),
+        title,
+        Source::of(&media.url),
+    )
+    .artist(media.artist.clone())
+    .actions(vec![button])
+    .keep_actions(true)
+    .compact(narrow);
+    if let Some(length) = media.seconds.and_then(length) {
+        line = line.numbers(
+            text(length)
+                .key(format!("results-length-{i}"))
+                .font(t.ty.number)
+                .color(t.c.text_muted),
+        );
+    }
+    line.build(t).key(format!("results-item-{i}"))
 }
 
-/// `m:ss` or `h:mm:ss`, or nothing when the site gave no usable length.
+/// Nothing when the site gave no usable length.
 fn length(seconds: f64) -> Option<String> {
     let total = seconds.round() as u64;
-    if total == 0 {
-        return None;
-    }
-    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
-    Some(if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    })
+    (total > 0).then(|| duration(total))
 }
 
 #[cfg(test)]
@@ -165,7 +128,7 @@ mod tests {
         col()
             .w_full()
             .padding(12.0)
-            .child(view(s, &Kit::neutral(true), &mut Vec::new()))
+            .child(view(s, crate::theme::theme(), false))
     }
 
     fn media(n: usize) -> MediaMetadata {
@@ -220,10 +183,10 @@ mod tests {
     #[test]
     fn download_sends_the_current_format_and_the_row_follows_the_queue() {
         let (mut rt, sent) = runtime((0..7).map(media).collect());
-        assert!(rt.find("results-download-4").is_some());
-        assert!(rt.find("results-download-5").is_none());
+        assert!(rt.find("results-add-4").is_some());
+        assert!(rt.find("results-add-5").is_none());
 
-        press(&mut rt, "results-download-1");
+        press(&mut rt, "results-add-1");
         let request = JobRequest {
             media: media(1),
             format: FormatPreset::Mp3,
@@ -243,9 +206,9 @@ mod tests {
         });
         let mut rt = Runtime::new(s, app, (480.0, 420.0), Env::new(true, 1.0));
         rt.frame(0.0);
-        assert!(name(&rt, "results-download-0").starts_with("Download Song 0"));
-        assert!(name(&rt, "results-download-1").starts_with("Added Song 1"));
-        press(&mut rt, "results-download-1");
+        assert!(name(&rt, "results-add-0").starts_with("Add Song 0"));
+        assert!(name(&rt, "results-add-1").starts_with("Added Song 1"));
+        press(&mut rt, "results-add-1");
         assert!(sent.borrow().is_empty());
     }
 
@@ -264,7 +227,7 @@ mod tests {
         let els = rt.elements();
         let button = els
             .iter()
-            .find(|e| e.key.as_deref() == Some("results-download-0"))
+            .find(|e| e.key.as_deref() == Some("results-add-0"))
             .unwrap();
         assert!(button.focused && button.focus_visible);
         send(&mut rt, Key::Text(" ".into()));

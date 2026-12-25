@@ -1,53 +1,50 @@
-//! Puts the screens together and handles keyboard shortcuts.
+//! The window: sidebar, ingest bar and the current screen, plus the keyboard shortcuts.
 
-use crate::{Screen, Ui, banner, history, input, queue, results, settings, theme};
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row};
-use rune_kit::{Kit, SegmentedControl};
+use crate::theme::{Theme, theme};
+use crate::{Screen, Ui, banner, history, input, playlists, queue, results, settings, sidebar};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el, row, text};
 use sona_core::Command;
 
-const TABS: [(Screen, &str, &str, &str); 3] = [
-    (Screen::Queue, "Downloads", "root-tab-queue", "mod+1"),
-    (Screen::History, "History", "root-tab-history", "mod+2"),
-    (Screen::Settings, "Settings", "root-tab-settings", "mod+3"),
-];
+/// Below this width the sidebar shows only its icons.
+const FOLDS_BELOW: f32 = 760.0;
+/// Below this width the screens drop what isn't essential.
+const NARROW_BELOW: f32 = 640.0;
 
 pub fn view(s: &Ui, cx: &mut Cx<Ui>) -> El {
-    let k = theme::kit(cx.system_dark());
+    let t = theme();
+    let width = cx.window_width();
+    let can_unfold = width >= FOLDS_BELOW;
+    let folded = s.sidebar_folded || !can_unfold;
+    let content = width
+        - if folded {
+            sidebar::NARROW
+        } else {
+            sidebar::WIDE
+        };
+    let narrow = content < NARROW_BELOW;
+
     let mut layer = Vec::new();
-    let banner = banner::view(s, k, &mut layer);
     let screen = match s.screen {
-        Screen::Queue => {
-            let input = input::view(s, k, &mut layer);
-            let results = s.search.is_some().then(|| results::view(s, k, &mut layer));
-            // The empty list only says how to start, which is noise under results.
-            let queue =
-                (results.is_none() || !s.jobs.is_empty()).then(|| queue::view(s, k, &mut layer));
-            queue_screen(k, input, results, queue)
-        }
-        Screen::History => history::view(s, k, &mut layer),
-        Screen::Settings => settings::view(s, k, &mut layer),
+        Screen::Queue if s.search.is_some() => with_results(s, t, narrow),
+        Screen::Queue => queue::view(s, t, narrow),
+        Screen::History => history::view(s, t, narrow),
+        Screen::Playlists => playlists::view(s, t, narrow),
+        Screen::Settings => settings::view(s, t, &mut layer),
     };
-    let page = page(s.screen, k, banner, screen, banner::versions(s, k));
-    rune_kit::root(closes_on_escape(s, page), layer)
-}
-
-/// A focused text box takes Escape before `on_key` does, but after `on_escape`.
-fn closes_on_escape(s: &Ui, page: El) -> El {
-    if s.open_menu.is_some() {
-        page.on_escape(|s: &mut Ui, _| s.open_menu = None)
-    } else if s.screen == Screen::Queue && s.search.is_some() {
-        page.on_escape(|s: &mut Ui, _| s.search = None)
-    } else {
-        page
-    }
-}
-
-/// Header, banner and footer keep their height. The screen gets the rest and scrolls inside it.
-fn page(current: Screen, k: &Kit, banner: El, screen: El, footer: El) -> El {
-    col()
-        .fill(k.c.bg_base)
-        .child(row().w_full().px(16.0).py(8.0).child(tabs(current, k)))
-        .child(col().w_full().px(16.0).child(banner))
+    let ingest = (s.screen != Screen::Settings).then(|| {
+        col()
+            .w_full()
+            .px(t.space.lg)
+            .pt(t.space.lg)
+            .child(input::view(s, t, narrow, &mut layer))
+    });
+    let main = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .children(ingest)
+        .child(banner::view(s, t))
         .child(
             col()
                 .key("root-screen")
@@ -55,61 +52,91 @@ fn page(current: Screen, k: &Kit, banner: El, screen: El, footer: El) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .child(screen.grow(1.0).min_h(0.0)),
-        )
-        .child(
-            col()
-                .key("root-footer")
-                .w_full()
-                .px(16.0)
-                .py(6.0)
-                .child(footer),
-        )
-}
-
-fn queue_screen(k: &Kit, input: El, results: Option<El>, queue: Option<El>) -> El {
-    let results = results.map(|results| {
-        let content = col().w_full().px(16.0).pb(8.0).child(results);
-        k.scroll_bar(
-            col()
-                .key("root-results")
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(content),
-        )
-    });
-    // In a short window the results give way until the list has room for its header and one row.
-    let queue = queue.map(|queue| queue.grow(1.0).min_h(110.0));
-    col()
+        );
+    let page = row()
         .w_full()
-        .child(col().w_full().px(16.0).py(8.0).child(input))
-        .children(results)
-        .children(queue)
-}
-
-fn tabs(current: Screen, k: &Kit) -> El {
-    let mut tabs = SegmentedControl::new(
-        &TABS.map(|(_, name, ..)| name),
-        TABS.iter().position(|(screen, ..)| *screen == current),
-    )
-    .key("root-tabs")
-    .label("Screens")
-    .as_tabs()
-    .fit();
-    for (i, (_, _, key, shortcut)) in TABS.into_iter().enumerate() {
-        tabs = tabs
-            .segment_key(i, key)
-            .shortcut(i, shortcut)
-            .controls(i, "root-screen");
+        .h_full()
+        .fill(t.c.canvas)
+        .child(sidebar::view(s, t, folded, can_unfold))
+        .child(main);
+    if let Some((words, _)) = &s.toast {
+        layer.push(toast(t, words, cx.window_size()));
     }
-    tabs.on_pick(|s: &mut Ui, i, _: &mut Tx| show(s, TABS[i].0))
-        .build(k)
+    takes_links(rune_kit::root(closes_on_escape(s, page), layer))
 }
 
-fn show(s: &mut Ui, screen: Screen) {
+/// In a short window the results give way until the queue has room for its header and one row.
+fn with_results(s: &Ui, t: &'static Theme, narrow: bool) -> El {
+    let results = results::view(s, t, narrow);
+    if s.jobs.is_empty() && s.search.as_ref().is_some_and(|s| s.results.is_empty()) {
+        return results;
+    }
+    let results = t.kit.scroll_bar(
+        col()
+            .key("root-results")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(results),
+    );
+    let queue = (!s.jobs.is_empty()).then(|| queue::view(s, t, narrow).min_h(140.0));
+    col().w_full().child(results).children(queue)
+}
+
+fn toast(t: &Theme, words: &str, (width, height): (f32, f32)) -> El {
+    let toast = row()
+        .key("toast")
+        .role("status")
+        .label(words)
+        .h(36.0)
+        .px(t.space.lg)
+        .gap(t.space.sm)
+        .center_y()
+        .radius(t.radius.control)
+        .fill(t.c.card)
+        .border(1.0, t.c.hairline_strong)
+        .transition(Transition::offset(0.0, 12.0))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.c.accent))
+        .child(text(words).font(t.ty.label).color(t.c.text));
+    row()
+        .absolute(0.0, height - 36.0 - t.space.xl)
+        .w(width)
+        .justify_center()
+        .child(toast)
+}
+
+/// Links dropped or pasted anywhere go through the ingest bar.
+fn takes_links(page: El) -> El {
+    page.on_paste(|s: &mut Ui, words, tx| {
+        show(s, Screen::Queue, tx);
+        s.input = rune::TextEdit::new(words.trim());
+        tx.focus_when_shown(input::LINK, false);
+    })
+    .on_drop_text(|s: &mut Ui, words, _| {
+        s.dropping = false;
+        s.input = rune::TextEdit::new(words.trim());
+        s.submit();
+    })
+    .on_drop_hover(|s: &mut Ui, over, _| s.dropping = over)
+}
+
+/// A focused text box takes Escape before `on_key` does, but after `on_escape`.
+fn closes_on_escape(s: &Ui, page: El) -> El {
+    if s.open_menu.is_some() {
+        page.on_escape(|s: &mut Ui, _| s.open_menu = None)
+    } else if s.screen != Screen::Settings && !s.input.text.is_empty() {
+        page.on_escape(|s: &mut Ui, _| s.input.clear())
+    } else if s.screen == Screen::Queue && s.search.is_some() {
+        page.on_escape(|s: &mut Ui, _| s.search = None)
+    } else {
+        page
+    }
+}
+
+pub fn show(s: &mut Ui, screen: Screen, _: &mut Tx) {
     // Opening settings again would throw away unsaved edits.
     if s.screen == screen {
         return;
@@ -119,135 +146,106 @@ fn show(s: &mut Ui, screen: Screen) {
         Screen::Settings => s.open_settings(),
         // Asks again so files moved since then are marked.
         Screen::History => s.send(Command::SearchHistory(s.history_search.text.clone())),
+        Screen::Playlists => s.send(Command::SearchHistory(String::new())),
         Screen::Queue => {}
     }
     s.screen = screen;
 }
 
 /// Window shortcuts, for `AppSpec::on_key`. Returns whether the key was used.
-pub fn on_key(s: &mut Ui, event: &KeyEvent, _: &mut Tx) -> bool {
-    if event.mods.shift || event.mods.alt {
+pub fn on_key(s: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods.alt {
         return false;
     }
-    match event.key {
-        Key::Command('l') => {
-            show(s, Screen::Queue);
-            s.open_menu = None;
-            s.input.set_selection(0, s.input.text.len());
-            s.input.focused = true;
-        }
-        Key::Command('1') => show(s, Screen::Queue),
-        Key::Command('2') => show(s, Screen::History),
-        Key::Command('3' | ',') => show(s, Screen::Settings),
-        Key::Escape if s.screen != Screen::Queue => show(s, Screen::Queue),
+    match &event.key {
+        Key::Command('l') => ingest(s, tx),
+        // Typing in a text box never gets here.
+        Key::Text(typed) if typed == "/" => ingest(s, tx),
+        Key::Command('1') => show(s, Screen::Queue, tx),
+        Key::Command('2') => show(s, Screen::History, tx),
+        Key::Command('3') => show(s, Screen::Playlists, tx),
+        Key::Command('4' | ',') => show(s, Screen::Settings, tx),
+        Key::Command('b') => s.sidebar_folded = !s.sidebar_folded,
+        Key::Escape if s.screen != Screen::Queue => show(s, Screen::Queue, tx),
         _ => return false,
     }
     true
 }
 
+fn ingest(s: &mut Ui, tx: &mut Tx) {
+    if s.screen == Screen::Settings {
+        show(s, Screen::Queue, tx);
+    }
+    s.open_menu = None;
+    s.input.set_selection(0, s.input.text.len());
+    tx.focus_when_shown(input::LINK, false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{AppSpec, Env, Mods, Runtime, el, text};
-    use rune_kit::TextInput;
-    use sona_core::{Config, FormatPreset, Quality, SearchSite};
+    use crate::banner::tests::ui;
+    use crate::state::Search;
+    use rune::{AppSpec, Env, Mods, Runtime, TextEdit};
+    use sona_core::{
+        DownloadJob, FormatPreset, JobRequest, JobStatus, MediaMetadata, Quality, ToolStatus,
+    };
+    use std::{cell::RefCell, rc::Rc};
 
     const SMALLEST: (f32, f32) = (480.0, 420.0);
+    const WIDE: (f32, f32) = (1040.0, 720.0);
 
-    fn ui() -> Ui {
-        let config = Config {
-            output_dir: "Music".into(),
-            template: "{title}.{ext}".into(),
-            format: FormatPreset::M4a,
-            quality: Quality::Best,
-            search_site: SearchSite::YouTube,
-            max_downloads: 3,
-            proxy: String::new(),
-            ytdlp_path: None,
-            ffmpeg_path: None,
+    type Sent = Rc<RefCell<Vec<Command>>>;
+
+    fn start(size: (f32, f32), setup: impl FnOnce(&mut Ui)) -> (Runtime<Ui>, Sent) {
+        let (mut state, sent) = ui();
+        state.tools = ToolStatus::Ready {
+            ytdlp: "1".into(),
+            ffmpeg: "2".into(),
+            warning: None,
         };
-        Ui::new(config, |_| {})
-    }
-
-    fn rows(key: &'static str) -> El {
-        let rows = (0..30).map(|_| text("row").h(40.0));
-        col().key(key).w_full().child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children(rows),
-        )
-    }
-
-    /// The real layout around stand-ins for the other views.
-    fn stand_in(s: &Ui, _: &mut Cx<Ui>) -> El {
-        let k = Kit::neutral(true);
-        let screen = match s.screen {
-            Screen::Queue => {
-                let input = TextInput::new(&s.input)
-                    .label("Link")
-                    .on_edit(|s: &mut Ui| &mut s.input)
-                    .build(&k);
-                let input = col().h(110.0).child(input.key("link"));
-                let results = s
-                    .search
-                    .is_some()
-                    .then(|| el().key("results").w_full().h(320.0));
-                queue_screen(&k, input, results, Some(rows("list")))
-            }
-            Screen::History => {
-                let search = TextInput::new(&s.history_search)
-                    .label("Search")
-                    .on_edit(|s: &mut Ui| &mut s.history_search);
-                rows("history").child(search.build(&k).key("history-link"))
-            }
-            Screen::Settings => rows("settings"),
-        };
-        let page = page(
-            s.screen,
-            &k,
-            el().key("banner").w_full().h(40.0),
-            screen,
-            text("yt-dlp").key("versions"),
-        );
-        closes_on_escape(s, page)
-    }
-
-    fn start(state: Ui) -> Runtime<Ui> {
-        let mut spec = AppSpec::without_init("Sona", SMALLEST, stand_in);
+        setup(&mut state);
+        let mut spec = AppSpec::without_init("Sona", size, view);
         spec.on_key = Some(on_key);
+        spec.poll = Some(Ui::poll);
         let mut rt = spec
             .with_state(state)
-            .headless_runtime(SMALLEST, Env::new(true, 1.0));
-        rt.frame(0.0);
-        rt
+            .headless_runtime(size, Env::new(true, 1.0));
+        settle(&mut rt);
+        (rt, sent)
     }
 
-    fn press(rt: &mut Runtime<Ui>, key: Key, mods: Mods) {
-        rt.key(KeyEvent { key, mods });
-        rt.frame(0.0);
+    fn settle(rt: &mut Runtime<Ui>) {
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn press(rt: &mut Runtime<Ui>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        settle(rt);
     }
 
     fn command(rt: &mut Runtime<Ui>, c: char) {
         let mac = cfg!(target_os = "macos");
-        press(
-            rt,
-            Key::Command(c),
-            Mods {
+        rt.key(KeyEvent {
+            key: Key::Command(c),
+            mods: Mods {
                 cmd: true,
                 ctrl: !mac,
                 logo: mac,
                 ..Mods::default()
             },
-        );
+        });
+        settle(rt);
     }
 
-    fn escape(rt: &mut Runtime<Ui>) {
-        press(rt, Key::Escape, Mods::default());
+    fn click(rt: &mut Runtime<Ui>, key: &str) {
+        rt.click(key);
+        settle(rt);
     }
 
     /// Left, top, width and height.
@@ -259,96 +257,168 @@ mod tests {
             .rect
     }
 
-    fn searching() -> Ui {
-        let mut s = ui();
-        s.search = Some(crate::state::Search {
+    fn assert_near(got: f32, want: f32) {
+        assert!((got - want).abs() < 0.5, "{got} is not {want}");
+    }
+
+    fn shows(rt: &Runtime<Ui>, key: &str) -> bool {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    }
+
+    fn media(n: u32) -> MediaMetadata {
+        MediaMetadata {
+            url: format!("https://youtu.be/{n}"),
+            title: Some(format!("Song {n}")),
+            ..Default::default()
+        }
+    }
+
+    fn searching(s: &mut Ui) {
+        s.search = Some(Search {
             query: "sample".into(),
-            results: Vec::new(),
+            results: (0..5).map(media).collect(),
         });
-        s
+        s.jobs = vec![DownloadJob {
+            id: 1,
+            request: JobRequest {
+                media: media(9),
+                format: FormatPreset::Mp3,
+                quality: Quality::Best,
+            },
+            status: JobStatus::Waiting,
+        }];
     }
 
     #[test]
-    fn everything_fits_the_smallest_window() {
-        for screen in [Screen::Queue, Screen::History] {
-            let mut s = ui();
-            s.screen = screen;
-            let rt = start(s);
-            let (screen, footer, tabs) = (
-                rect(&rt, "root-screen"),
-                rect(&rt, "root-footer"),
-                rect(&rt, "root-tabs"),
-            );
-            assert!(screen[3] > 200.0, "{screen:?}");
-            assert!(
-                (screen[1] + screen[3] - footer[1]).abs() < 0.5,
-                "{screen:?} {footer:?}"
-            );
-            assert!(
-                (footer[1] + footer[3] - SMALLEST.1).abs() < 0.5,
-                "{footer:?}"
-            );
-            assert!(tabs[0] + tabs[2] <= SMALLEST.0);
+    fn every_screen_stays_inside_the_window_and_is_accessible() {
+        for size in [SMALLEST, (720.0, 500.0), WIDE] {
+            for (name, fill) in crate::scenes::SCENES {
+                let (rt, _) = start(size, fill);
+                let screen = rect(&rt, "root-screen");
+                assert!(screen[3] > 150.0, "{name} at {size:?}: {screen:?}");
+                for e in rt.elements() {
+                    let [x, _, w, _] = e.rect;
+                    let scrolls = e.single_line_scroll != 0.0 || e.role == "textbox";
+                    assert!(
+                        scrolls || (x >= -0.5 && x + w <= size.0 + 0.5),
+                        "{name} at {size:?}: {} is at {:?}",
+                        e.path,
+                        e.rect
+                    );
+                }
+                let audit = rt.a11y_audit();
+                assert!(audit.is_empty(), "{name} at {size:?}: {audit:?}");
+            }
         }
     }
 
     #[test]
-    fn results_give_way_to_the_list() {
-        let rt = start(searching());
-        let (results, list, footer) = (
-            rect(&rt, "root-results"),
-            rect(&rt, "list"),
-            rect(&rt, "root-footer"),
-        );
-        assert!(results[3] > 40.0 && results[3] < 320.0, "{results:?}");
-        assert!(
-            (list[1] - results[1] - results[3]).abs() < 0.5,
-            "{results:?} {list:?}"
-        );
-        assert!((list[3] - 110.0).abs() < 0.5, "{list:?}");
-        assert!(
-            (list[1] + list[3] - footer[1]).abs() < 0.5,
-            "{list:?} {footer:?}"
-        );
+    fn results_give_way_to_the_queue() {
+        let (rt, _) = start(SMALLEST, searching);
+        let (results, queue) = (rect(&rt, "root-results"), rect(&rt, "queue"));
+        assert!(results[3] > 60.0, "{results:?}");
+        assert!((queue[3] - 140.0).abs() < 0.5, "{queue:?}");
+        assert!((queue[1] + queue[3] - SMALLEST.1).abs() < 0.5, "{queue:?}");
+        // With room to spare nothing is cut off.
+        let (rt, _) = start(WIDE, searching);
+        let last = rect(&rt, "results-item-4");
+        assert!(last[1] + last[3] <= rect(&rt, "queue")[1], "{last:?}");
     }
 
     #[test]
-    fn tabs_switch_screens_by_pointer_and_keyboard() {
-        let mut rt = start(ui());
-        let (x, y) = rt.find("root-tab-history").unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
+    fn the_sidebar_switches_screens_and_folds() {
+        let (mut rt, sent) = start(WIDE, |_| {});
+        for (key, screen) in [
+            ("nav-library", Screen::History),
+            ("nav-playlists", Screen::Playlists),
+            ("nav-settings", Screen::Settings),
+            ("nav-queue", Screen::Queue),
+        ] {
+            click(&mut rt, key);
+            assert_eq!(rt.state.screen, screen);
+        }
+        assert_eq!(
+            *sent.borrow(),
+            [
+                Command::SearchHistory(String::new()),
+                Command::SearchHistory(String::new())
+            ]
+        );
+        assert_near(rect(&rt, "sidebar")[2], sidebar::WIDE);
+        click(&mut rt, "nav-fold");
+        assert_near(rect(&rt, "sidebar")[2], sidebar::NARROW);
+        click(&mut rt, "nav-library");
         assert_eq!(rt.state.screen, Screen::History);
-        press(&mut rt, Key::Left, Mods::default());
-        press(&mut rt, Key::Text(" ".into()), Mods::default());
+        command(&mut rt, 'b');
+        assert_near(rect(&rt, "sidebar")[2], sidebar::WIDE);
+        // A small window folds it without forgetting the choice.
+        let (rt, _) = start(SMALLEST, |_| {});
+        assert_near(rect(&rt, "sidebar")[2], sidebar::NARROW);
+        assert!(!shows(&rt, "nav-fold"));
+    }
+
+    #[test]
+    fn the_engine_pill_opens_its_settings() {
+        let (mut rt, _) = start(SMALLEST, |_| {});
+        click(&mut rt, "nav-engine");
+        assert_eq!(rt.state.screen, Screen::Settings);
+        let check = rt.elements().into_iter().find(|e| e.focused).unwrap();
+        assert_eq!(check.key.as_deref(), Some("settings-tools-check"));
+        let visible = check.visible;
+        assert!(visible[3] > 10.0, "it is scrolled into view: {visible:?}");
+    }
+
+    #[test]
+    fn slash_reaches_the_box_but_can_still_be_typed() {
+        let (mut rt, _) = start(WIDE, |s| s.screen = Screen::History);
+        press(&mut rt, Key::Text("/".into()));
+        assert_eq!(rt.state.input.text, "");
+        press(&mut rt, Key::Text("a".into()));
+        press(&mut rt, Key::Text("/".into()));
+        assert_eq!(rt.state.input.text, "a/");
+    }
+
+    #[test]
+    fn pasting_anywhere_fills_the_box_and_enter_queues() {
+        let (mut rt, sent) = start(WIDE, |s| s.screen = Screen::Playlists);
+        rt.paste("https://youtu.be/abc\n");
+        settle(&mut rt);
+        assert_eq!(rt.state.input.text, "https://youtu.be/abc");
         assert_eq!(rt.state.screen, Screen::Queue);
+        assert!(shows(&rt, "input-source"));
+        press(&mut rt, Key::Enter);
+        assert!(
+            matches!(&sent.borrow()[..], [Command::Submit { text, .. }] if text == "https://youtu.be/abc")
+        );
+        assert_eq!(rt.state.input.text, "");
     }
 
     #[test]
     fn shortcuts_work_while_typing() {
-        let mut s = ui();
-        s.input = rune::TextEdit::new("old text");
-        let mut rt = start(s);
+        let (mut rt, _) = start(WIDE, |s| s.input = TextEdit::new("old text"));
         command(&mut rt, '2');
         assert_eq!(rt.state.screen, Screen::History);
         command(&mut rt, 'l');
-        assert_eq!(rt.state.screen, Screen::Queue);
-        press(&mut rt, Key::Text("n".into()), Mods::default());
-        assert_eq!(rt.state.input.text, "n");
-        command(&mut rt, '2');
-        assert_eq!(rt.state.screen, Screen::History);
-        command(&mut rt, '1');
-        assert_eq!(rt.state.screen, Screen::Queue);
+        press(&mut rt, Key::Text("n".into()));
+        assert_eq!(rt.state.input.text, "n", "the old text was selected");
+        for (key, screen) in [
+            ('3', Screen::Playlists),
+            ('4', Screen::Settings),
+            ('1', Screen::Queue),
+        ] {
+            command(&mut rt, key);
+            assert_eq!(rt.state.screen, screen);
+        }
         assert_eq!(rt.state.input.text, "n");
     }
 
     #[test]
     fn settings_shortcuts_keep_unsaved_edits() {
-        for key in ['3', ','] {
-            let mut rt = start(ui());
+        for key in ['4', ','] {
+            let (mut rt, _) = start(WIDE, |_| {});
             command(&mut rt, key);
-            assert_eq!(rt.state.screen, Screen::Settings);
             assert_eq!(rt.state.draft_template.text, "{title}.{ext}");
             rt.update(|s, _| s.draft.max_downloads = 7);
             command(&mut rt, key);
@@ -357,29 +427,33 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_the_menu_then_results_then_the_screen() {
-        let mut rt = start(searching());
+    fn escape_closes_one_thing_at_a_time() {
+        let (mut rt, _) = start(WIDE, |s| {
+            searching(s);
+            s.input = TextEdit::new("text");
+        });
         command(&mut rt, 'l');
         rt.update(|s, _| s.open_menu = Some("menu"));
-        rt.frame(0.0);
-        escape(&mut rt);
-        assert!(rt.state.open_menu.is_none() && rt.state.search.is_some());
-        escape(&mut rt);
+        settle(&mut rt);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.open_menu.is_none() && rt.state.input.text == "text");
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.input.text.is_empty() && rt.state.search.is_some());
+        press(&mut rt, Key::Escape);
         assert!(rt.state.search.is_none());
-        press(&mut rt, Key::Text("n".into()), Mods::default());
-        assert_eq!(rt.state.input.text, "n", "the link box keeps focus");
-        command(&mut rt, '2');
-        let (x, y) = rt.find("history-link").unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.0);
-        escape(&mut rt);
-        assert_eq!(
-            rt.state.screen,
-            Screen::History,
-            "the first press only leaves the text box"
-        );
-        escape(&mut rt);
-        assert_eq!(rt.state.screen, Screen::Queue);
+        press(&mut rt, Key::Text("n".into()));
+        assert_eq!(rt.state.input.text, "n", "the box keeps focus");
+    }
+
+    #[test]
+    fn a_toast_goes_away_by_itself() {
+        let (mut rt, _) = start(WIDE, |_| {});
+        rt.update(|s, tx| s.say("Added", tx));
+        settle(&mut rt);
+        assert!(shows(&rt, "toast"));
+        for _ in 0..200 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!shows(&rt, "toast"));
     }
 }

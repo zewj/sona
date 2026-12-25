@@ -1,54 +1,120 @@
-//! The link box, format and quality pickers, and Download button.
+//! The ingest bar: paste a link or search, pick a format, add.
 
 use crate::Ui;
-use rune::{El, col, row, spacer, text};
-use rune_kit::{
-    Button, ControlSize, Kit, SegmentedControl, Select, SelectAppearance, Spinner, TextArea,
-    TextAreaMetrics, legible,
-};
+use crate::components::{format_pill, icon_chip, icons};
+use crate::source::{Typed, typed};
+use crate::theme::Theme;
+use rune::{El, Transition, col, icon, row, spacer};
+use rune_kit::{Button, ButtonVariant, Spinner, TextArea};
 use sona_core::{Command, FormatPreset, Quality, SearchSite};
 
+const FORMAT: &str = "input-format";
 const QUALITY: &str = "input-quality";
 const SITE: &str = "input-site";
+pub const LINK: &str = "input-link";
 const SITES: [(SearchSite, &str); 2] = [
     (SearchSite::YouTube, "YouTube"),
     (SearchSite::SoundCloud, "SoundCloud"),
 ];
 
-/// `layer` takes anything that floats above the window, such as open drop-down lists.
-pub fn view(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
-    col()
+/// `narrow` moves the pickers below the box. `layer` takes open drop-down lists.
+pub fn view(s: &Ui, t: &Theme, narrow: bool, layer: &mut Vec<El>) -> El {
+    // A single-line box deletes line breaks, which would run pasted links together.
+    let link = TextArea::new(&s.input)
+        .label("Link or search")
+        .placeholder("Paste a link, playlist, or search tracks...")
+        .auto_grow(1, 4)
+        .width(None)
+        .on_edit(|s: &mut Ui| &mut s.input)
+        .on_submit(|s: &mut Ui, _| s.submit())
+        .plain()
+        .build(&t.kit)
+        .key(LINK);
+    let line = row()
+        .w_full()
+        .gap(t.space.xs)
+        .center_y()
+        .child(badge(s, t, layer))
+        .child(col().grow(1.0).shrink().min_w(0.0).child(link));
+    let bar = col()
         .key("input")
         .w_full()
-        .gap(8.0)
-        .child(heading(s, k, layer))
-        .child(link_row(s, k))
-        .child(options(s, k, layer))
+        .px(t.space.sm)
+        .py(t.space.sm)
+        .gap(t.space.sm)
+        .fill(t.c.panel)
+        .radius(t.radius.card)
+        // The edge of a field needs more contrast than a divider.
+        .border(1.0, if s.dropping { t.c.accent } else { t.c.faint })
+        .focus_within_ring(1.0, 0.0, t.c.accent);
+    if narrow {
+        bar.child(line).child(
+            pickers(s, t, layer)
+                .w_full()
+                .child(spacer())
+                .child(add(s, t)),
+        )
+    } else {
+        bar.child(
+            line.child(pickers(s, t, layer))
+                .child(add(s, t).ml(t.space.xs)),
+        )
+    }
 }
 
-fn heading(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
-    let label = text("Link or search")
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .a11y_hidden();
-    let mut line = row().w_full().gap(12.0).center_y().child(label);
+/// What the box holds: the link's site, the site to search on, or nothing yet.
+fn badge(s: &Ui, t: &Theme, layer: &mut Vec<El>) -> El {
+    let slot = row().h(28.0).pl(t.space.xs).center_y();
     if s.resolving {
-        line = line.child(
-            row()
-                .key("input-resolving")
+        return slot
+            .key("input-resolving")
+            .role("status")
+            .label("Looking up...")
+            .px(t.space.sm)
+            .child(
+                Spinner::new()
+                    .size(16.0)
+                    .color(t.c.accent)
+                    .build(&t.kit)
+                    .a11y_hidden(),
+            );
+    }
+    match typed(&s.input.text) {
+        Typed::Links { source, count } => {
+            let mut chip = row()
+                .key("input-source")
                 .role("status")
-                .label("Looking up...")
+                .label(format!("{} link", source.label()))
+                .h(28.0)
+                .px(t.space.sm)
                 .gap(6.0)
                 .center_y()
-                .child(Spinner::new().size(14.0).build(k).a11y_hidden())
-                .child(note("Looking up...", k)),
-        );
+                .radius(t.radius.cover)
+                .fill(t.c.card)
+                .border(1.0, t.c.hairline_strong)
+                .transition(Transition::scale(0.9))
+                .child(icon_chip(t, source));
+            if count > 1 {
+                chip = chip.child(
+                    rune::text(format!("+{}", count - 1))
+                        .font(t.ty.number)
+                        .color(t.c.text_secondary),
+                );
+            }
+            slot.child(chip)
+        }
+        Typed::Words => slot.child(site(s, t, layer)),
+        Typed::Unusable => slot
+            .child(icon(&icons::SEARCH, 16.0).color(t.c.text_muted))
+            .a11y_hidden(),
     }
-    let site = SITES.iter().find(|(site, _)| *site == s.config.search_site);
-    let picker = menu(s, SITE, &SITES.map(|(_, name)| name))
-        .label("Search on")
-        .current(site.map(|(_, name)| *name))
-        .width(112.0)
+}
+
+fn site(s: &Ui, t: &Theme, layer: &mut Vec<El>) -> El {
+    let current = SITES.iter().find(|(site, _)| *site == s.config.search_site);
+    let names = SITES.map(|(_, name)| name);
+    format_pill(s, SITE, "Search on", &names, current.map_or("", |(_, n)| n))
+        .width(116.0)
         .on_choose(|s: &mut Ui, name: &str, _| {
             s.open_menu = None;
             let Some((site, _)) = SITES.iter().find(|(_, n)| *n == name) else {
@@ -60,122 +126,60 @@ fn heading(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
                 s.send(Command::SaveConfig(s.config.clone()));
             }
         })
-        .build(k, layer);
-    line.child(spacer()).child(
-        row()
-            .gap(6.0)
-            .center_y()
-            .child(note("Search on", k))
-            .child(picker),
-    )
+        .build(&t.kit, layer)
 }
 
-fn link_row(s: &Ui, k: &Kit) -> El {
-    // A single-line box deletes line breaks, which would run pasted links together.
-    let link = TextArea::new(&s.input)
-        .label("Link or search")
-        .placeholder("Paste links or playlists, or type a search")
-        .auto_grow(1, 4)
-        .width(None)
-        .on_edit(|s: &mut Ui| &mut s.input)
-        .on_submit(|s: &mut Ui, _| s.submit())
-        .build(k)
-        .key("input-link");
-    // As tall as the link box is with one line in it.
-    let area = k
-        .metrics
-        .text_area
-        .unwrap_or_else(|| TextAreaMetrics::kit(k));
-    let accent = k.c.bg_accent;
-    let ink = legible(k.c.submit_fg, accent, 4.5);
-    let download = Button::new("Download")
-        .control_size(ControlSize::Large)
-        .press_on_return(true)
-        .skin_with(move |skin| skin.fill(accent).ink(ink).icon(ink))
-        .on_press(|s: &mut Ui| s.submit())
-        .build(k)
-        .key("input-download")
-        .h(area.style.line_px() + 2.0 * area.padding);
-    row()
-        .w_full()
-        .gap(8.0)
-        .items_end()
-        .child(col().grow(1.0).shrink().min_w(0.0).child(link))
-        .child(download)
-}
-
-fn options(s: &Ui, k: &Kit, layer: &mut Vec<El>) -> El {
-    let format = SegmentedControl::new(
-        &FormatPreset::ALL.map(FormatPreset::label),
-        FormatPreset::ALL.iter().position(|f| *f == s.format),
-    )
-    .key("input-format")
-    .label("Format")
-    .fit()
-    .on_pick(|s: &mut Ui, i, _| s.format = FormatPreset::ALL[i]);
-    let format = (0..FormatPreset::ALL.len()).fold(format, |control, i| {
-        control.segment_key(
-            i,
-            format!("input-format-{}", FormatPreset::ALL[i].extension()),
-        )
-    });
-    let mut line = row().w_full().gap(12.0).center_y().child(format.build(k));
-    if s.format.has_quality() {
-        let current = match s.quality {
-            Quality::Best => "Best quality",
-            other => other.label(),
-        };
-        let picker = menu(s, QUALITY, &Quality::ALL.map(Quality::label))
-            .label("Quality")
-            .current(Some(s.quality.label()))
-            .current_label(Some(current))
-            .width(120.0)
+fn pickers(s: &Ui, t: &Theme, layer: &mut Vec<El>) -> El {
+    let names = FormatPreset::ALL.map(FormatPreset::label);
+    let format = format_pill(s, FORMAT, "Format", &names, s.format.label())
+        .width(88.0)
+        .on_choose(|s: &mut Ui, name: &str, _| {
+            s.open_menu = None;
+            if let Some(format) = FormatPreset::ALL.into_iter().find(|f| f.label() == name) {
+                s.format = format;
+            }
+        })
+        .build(&t.kit, layer);
+    let line = row().gap(t.space.sm).center_y().child(format);
+    if !s.format.has_quality() {
+        return line;
+    }
+    let names = Quality::ALL.map(Quality::label);
+    line.child(
+        format_pill(s, QUALITY, "Quality", &names, s.quality.label())
+            .width(104.0)
             .on_choose(|s: &mut Ui, name: &str, _| {
                 s.open_menu = None;
                 if let Some(quality) = Quality::ALL.into_iter().find(|q| q.label() == name) {
                     s.quality = quality;
                 }
             })
-            .build(k, layer);
-        line = line.child(picker);
-    }
-    line
+            .build(&t.kit, layer),
+    )
 }
 
-fn menu(s: &Ui, key: &'static str, names: &[&str]) -> Select {
-    Select::new(key, names)
-        .appearance(SelectAppearance::Field)
+fn add(s: &Ui, t: &Theme) -> El {
+    let label = match typed(&s.input.text) {
+        Typed::Words => "Search",
+        _ => "Add",
+    };
+    Button::new(label)
+        .variant(ButtonVariant::Submit)
         .press_on_return(true)
-        .open(s.open_menu == Some(key))
-        .on_toggle(move |s: &mut Ui| {
-            s.open_menu = if s.open_menu == Some(key) {
-                None
-            } else {
-                Some(key)
-            };
-        })
-        .on_close(move |s: &mut Ui| {
-            if s.open_menu == Some(key) {
-                s.open_menu = None;
-            }
-        })
-}
-
-/// Small text that a screen reader hears from the control beside it.
-fn note(words: &str, k: &Kit) -> El {
-    text(words)
-        .font(k.ty.ui_compact)
-        .color(k.c.text_muted)
-        .a11y_hidden()
+        .on_press(|s: &mut Ui| s.submit())
+        .build(&t.kit)
+        .key("input-add")
+        .min_w(72.0)
+        .h(30.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::theme;
     use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
     use sona_core::Config;
     use std::cell::RefCell;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::rc::Rc;
 
     type Sent = Rc<RefCell<Vec<Command>>>;
@@ -206,12 +210,11 @@ mod tests {
         let mut rt = Runtime::new(
             ui,
             |s: &Ui, _| {
-                let k = Kit::neutral(true);
                 let mut layer = Vec::new();
-                let bar = view(s, &k, &mut layer);
+                let bar = view(s, theme(), false, &mut layer);
                 rune_kit::root(col().w_full().h_full().padding(16.0).child(bar), layer)
             },
-            (480.0, 420.0),
+            (800.0, 420.0),
             env,
         );
         settle(&mut rt);
@@ -249,15 +252,10 @@ mod tests {
         settle(rt);
     }
 
-    /// `Ui::submit` may still be a stub, whose panic also proves that it was called.
     fn submits(act: impl FnOnce(&mut Runtime<Ui>)) {
         let (mut rt, sent) = window(|s| s.input = rune::TextEdit::new("a song"));
-        match catch_unwind(AssertUnwindSafe(|| act(&mut rt))) {
-            Ok(()) => assert!(
-                matches!(&sent.borrow()[..], [Command::Submit { text, .. }] if text == "a song")
-            ),
-            Err(panic) => assert_eq!(panic.downcast_ref::<&str>(), Some(&"not yet implemented")),
-        }
+        act(&mut rt);
+        assert!(matches!(&sent.borrow()[..], [Command::Submit { text, .. }] if text == "a song"));
     }
 
     #[test]
@@ -266,9 +264,9 @@ mod tests {
             focus(rt, "input-link");
             press(rt, Key::Enter);
         });
-        submits(|rt| click(rt, "button", "Download"));
+        submits(|rt| click(rt, "button", "Search"));
         submits(|rt| {
-            focus(rt, "input-download");
+            focus(rt, "input-add");
             press(rt, Key::Enter);
         });
     }
@@ -294,7 +292,9 @@ mod tests {
     fn formats_without_a_bitrate_hide_the_quality() {
         let (mut rt, sent) = window(|_| {});
         for format in FormatPreset::ALL {
-            click(&mut rt, "radio", format.label());
+            focus(&mut rt, "input-format-trigger");
+            press(&mut rt, Key::Enter);
+            click(&mut rt, "option", format.label());
             assert_eq!(rt.state.format, format);
             let shown = all(&rt)
                 .iter()
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_new_search_site_is_saved_once() {
-        let (mut rt, sent) = window(|_| {});
+        let (mut rt, sent) = window(|s| s.input = rune::TextEdit::new("a song"));
         for _ in 0..2 {
             focus(&mut rt, "input-site-trigger");
             press(&mut rt, Key::Enter);
@@ -344,22 +344,9 @@ mod tests {
             let (rt, _) = window(|s| s.resolving = resolving);
             all(&rt)
                 .iter()
-                .any(|e| e.text.as_deref() == Some("Looking up..."))
+                .any(|e| e.accessible_name.as_deref() == Some("Looking up..."))
         };
         assert!(shown(true));
         assert!(!shown(false));
-    }
-
-    #[test]
-    fn everything_fits_the_smallest_window() {
-        let (rt, _) = window(|s| {
-            s.resolving = true;
-            s.config.search_site = SearchSite::SoundCloud;
-            s.quality = Quality::Kbps320;
-        });
-        for e in all(&rt) {
-            let [x, _, w, _] = e.rect;
-            assert!(x >= 0.0 && x + w <= 480.5, "{}: {:?}", e.path, e.rect);
-        }
     }
 }

@@ -1,153 +1,282 @@
-//! The download list, and what it says when empty.
+//! The download queue: what is running, what waits, and what went wrong.
 
 use crate::Ui;
-use rune::{El, GrowthSpec, ScrollSpec, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, ScrollBar};
+use crate::components::{
+    TrackRow, cover, empty_state, icon_button, icons, progress_bar, scrolling, waveform,
+};
+use crate::root::show as show_screen;
+use crate::source::Source;
+use crate::theme::{Theme, theme};
+use crate::{Screen, history};
+use rune::{El, GrowthSpec, Icon, TextEdit, Tx, col, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use sona_core::{Command, DownloadJob, JobId, JobStatus, Progress};
 use std::path::Path;
+use std::rc::Rc;
 
-/// `layer` takes anything that floats above the window, such as open drop-down lists.
-pub fn view(s: &Ui, k: &Kit, _layer: &mut Vec<El>) -> El {
+/// Searches offered while the queue is empty.
+const EXAMPLES: [&str; 2] = ["lofi piano", "live at KEXP"];
+
+pub fn view(s: &Ui, t: &'static Theme, narrow: bool) -> El {
     let page = col().key("queue").w_full().grow(1.0).min_h(0.0);
     if s.jobs.is_empty() {
-        return page.px(16.0).center().child(
-            text("Paste a link or type what to search for, then press Enter.")
-                .key("queue-empty")
-                .font(k.ty.body)
-                .color(k.c.text_muted)
-                .max_w_full()
-                .wrap(),
-        );
+        return page.child(empty(t));
     }
-
-    let mut header = row().w_full().h(44.0).px(16.0).gap(4.0).center_y().child(
-        text("Downloads")
-            .role("heading")
-            .font(k.ty.body_medium)
-            .color(k.c.text_base),
-    );
-    header = header.child(spacer());
-    if s.jobs
-        .iter()
-        .any(|job| matches!(job.status, JobStatus::Failed(_)))
-    {
-        header = header.child(
-            button("Try failed again")
-                .on_press(|s: &mut Ui| s.send(Command::RetryFailed))
-                .build(k)
-                .key("queue-retry-failed"),
-        );
-    }
-    if s.jobs.iter().any(|job| job.status.is_finished()) {
-        header = header.child(
-            button("Clear finished")
-                .on_press(|s: &mut Ui| s.send(Command::ClearFinished))
-                .build(k)
-                .key("queue-clear-finished"),
-        );
-    }
-
-    let row_kit = k.clone();
+    let order = Rc::new(order(&s.jobs));
+    let keys = order.clone();
     let rows = col()
         .key("queue-rows")
         .role("list")
+        .label("Queue")
         .w_full()
+        .px(t.space.lg)
         .growth(GrowthSpec::default())
         .virtual_rows(
-            s.jobs.len(),
-            76.0,
-            |s: &Ui, i| format!("queue-job-{}", newest(s, i).id).into(),
-            move |s: &Ui, i| job_row(newest(s, i), &row_kit),
+            order.len(),
+            88.0,
+            move |_: &Ui, i| format!("queue-job-{}", keys[i]).into(),
+            move |s: &Ui, i| {
+                let job = s.jobs.iter().find(|job| job.id == order[i]);
+                // The gap belongs to the row, so it closes with it.
+                col()
+                    .w_full()
+                    .pb(theme().space.sm)
+                    .children(job.map(|job| job_row(s, job, theme(), narrow)))
+            },
         );
-    page.child(header).child(
-        col()
-            .key("queue-list")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(rows)
-            .scroll_bar(k),
+    page.child(header(s, t, narrow))
+        .child(scrolling(t, "queue-list", rows))
+}
+
+/// Running jobs, then the rest in the order they will run, then finished ones. Failures come
+/// first among those, and otherwise the newest.
+fn order(jobs: &[DownloadJob]) -> Vec<JobId> {
+    let ids = |test: fn(&JobStatus) -> bool| {
+        let matching = jobs.iter().filter(move |job| test(&job.status));
+        matching.map(|job| job.id)
+    };
+    ids(JobStatus::is_active)
+        .chain(ids(|status| !status.is_active() && !status.is_finished()))
+        .chain(ids(|status| matches!(status, JobStatus::Failed(_))).rev())
+        .chain(ids(|status| matches!(status, JobStatus::Done(_) | JobStatus::Cancelled)).rev())
+        .collect()
+}
+
+fn empty(t: &Theme) -> El {
+    let mut examples = row()
+        .gap(t.space.sm)
+        .pt(t.space.md)
+        .flex_wrap()
+        .justify_center();
+    for (i, words) in EXAMPLES.into_iter().enumerate() {
+        examples = examples.child(
+            example(format!("Search \u{201c}{words}\u{201d}"))
+                .on_press(move |s: &mut Ui| {
+                    s.input = TextEdit::new(words);
+                    s.submit();
+                })
+                .build(&t.kit)
+                .key(format!("queue-example-{i}")),
+        );
+    }
+    let folder = example("Choose where to save".into())
+        .on_press(|s: &mut Ui, tx: &mut Tx| {
+            show_screen(s, Screen::Settings, tx);
+            tx.focus_when_shown("settings-folder", true);
+        })
+        .build(&t.kit)
+        .key("queue-example-folder");
+    empty_state(
+        t,
+        "Drop a link here",
+        "Or paste one above. Songs, albums and playlists work.",
+        waveform(t),
     )
+    .key("queue-empty")
+    .child(examples.child(folder))
 }
 
-/// Jobs are stored oldest first.
-fn newest(s: &Ui, i: usize) -> &DownloadJob {
-    &s.jobs[s.jobs.len() - 1 - i]
-}
-
-fn button(label: &str) -> Button {
+fn example(label: String) -> Button {
     Button::new(label)
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Large)
+        .press_on_return(true)
 }
 
-fn job_row(job: &DownloadJob, k: &Kit) -> El {
+fn header(s: &Ui, t: &Theme, narrow: bool) -> El {
+    // Words need more room than a small window has.
+    let button = |key: &str, label: &'static str, picture, act: fn(&mut Ui, &mut Tx)| {
+        let button = if narrow {
+            icon_button(t, picture, label, act).help(label)
+        } else {
+            Button::new(label)
+                .variant(ButtonVariant::Ghost)
+                .on_press(act)
+                .build(&t.kit)
+        };
+        button.key(key.to_owned())
+    };
+    let any = |test: fn(&JobStatus) -> bool| s.jobs.iter().any(|job| test(&job.status));
+    let mut line = row()
+        .key("queue-header")
+        .w_full()
+        .h(52.0)
+        .px(t.space.lg)
+        .gap(t.space.xs)
+        .center_y()
+        .child(
+            text(summary(&s.jobs))
+                .key("queue-summary")
+                .role("heading")
+                .font(t.ty.number)
+                .color(t.c.text_secondary)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(spacer());
+    if any(|status| matches!(status, JobStatus::Failed(_))) {
+        line = line.child(button(
+            "queue-retry-failed",
+            "Retry failed",
+            &icons::RETRY,
+            |s, _| s.send(Command::RetryFailed),
+        ));
+    }
+    // Both share a key, so keyboard focus survives the switch.
+    if any(can_pause) {
+        line = line.child(button(
+            "queue-pause-all",
+            "Pause all",
+            &icons::PAUSE,
+            |s, _| pause_all(s),
+        ));
+    } else if any(|status| *status == JobStatus::Paused) {
+        line = line.child(button(
+            "queue-pause-all",
+            "Resume all",
+            &icons::PLAY,
+            |s, _| resume_all(s),
+        ));
+    }
+    if any(JobStatus::is_finished) {
+        line = line.child(button(
+            "queue-clear-finished",
+            "Clear done",
+            &icons::CLEAR,
+            |s, _| s.send(Command::ClearFinished),
+        ));
+    }
+    line
+}
+
+fn can_pause(status: &JobStatus) -> bool {
+    !status.is_finished() && *status != JobStatus::Paused
+}
+
+fn pause_all(s: &Ui) {
+    // Waiting jobs go first, or each would start as soon as a running one stops.
+    let (waiting, rest): (Vec<_>, Vec<_>) = s
+        .jobs
+        .iter()
+        .filter(|job| can_pause(&job.status))
+        .partition(|job| job.status == JobStatus::Waiting);
+    for job in waiting.into_iter().chain(rest) {
+        s.send(Command::Pause(job.id));
+    }
+}
+
+fn resume_all(s: &Ui) {
+    for job in s.jobs.iter().filter(|job| job.status == JobStatus::Paused) {
+        s.send(Command::Resume(job.id));
+    }
+}
+
+/// Such as "3 downloading · 14.2 MB/s total".
+fn summary(jobs: &[DownloadJob]) -> String {
+    let count = |test: fn(&JobStatus) -> bool| jobs.iter().filter(|job| test(&job.status)).count();
+    let running = count(JobStatus::is_active);
+    let waiting = count(|status| *status == JobStatus::Waiting);
+    let paused = count(|status| *status == JobStatus::Paused);
+    let failed = count(|status| matches!(status, JobStatus::Failed(_)));
+    let speed: f64 = jobs
+        .iter()
+        .filter_map(|job| match &job.status {
+            JobStatus::Downloading(progress) => progress.bytes_per_second,
+            _ => None,
+        })
+        .sum();
+    let mut parts = Vec::new();
+    for (count, word) in [
+        (running, "downloading"),
+        (waiting, "waiting"),
+        (paused, "paused"),
+        (failed, "failed"),
+    ] {
+        if count > 0 {
+            parts.push(format!("{count} {word}"));
+        }
+    }
+    if speed > 0.0 {
+        parts.insert(1, format!("{}/s total", size(speed as u64)));
+    }
+    if parts.is_empty() {
+        "All done".into()
+    } else {
+        parts.join(" \u{b7} ")
+    }
+}
+
+fn job_row(s: &Ui, job: &DownloadJob, t: &Theme, narrow: bool) -> El {
     let media = &job.request.media;
     let title = media.title.as_deref().unwrap_or(&media.url);
+    let id = job.id;
+    let failed = matches!(job.status, JobStatus::Failed(_));
 
-    let mut about = row().w_full().gap(8.0);
-    if let Some(artist) = &media.artist {
-        about = about.child(
-            text(artist.as_str())
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate(),
-        );
+    let numbers = text(status_line(&job.status))
+        .key(format!("queue-status-{id}"))
+        .font(t.ty.number)
+        .color(if failed {
+            t.c.danger
+        } else {
+            t.c.text_secondary
+        });
+    let buttons = actions(&job.status)
+        .iter()
+        .map(|&action| action_button(action, id, title, t))
+        .collect();
+    let mut line = TrackRow::new(
+        cover(s, t, media, 48.0, !job.status.is_finished()),
+        title,
+        Source::of(&media.url),
+    )
+    .artist(media.artist.clone())
+    .tag(history::format_name(&job.request))
+    .numbers(numbers)
+    .actions(buttons)
+    .action_slots(2)
+    .keep_actions(failed || job.status == JobStatus::Paused)
+    .compact(narrow);
+    match &job.status {
+        JobStatus::Failed(message) => {
+            line = line.note(
+                text(message.as_str())
+                    .key(format!("queue-error-{id}"))
+                    .font(t.ty.small)
+                    .color(t.c.danger)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        JobStatus::Downloading(progress) => {
+            line = line.bar(progress_bar(t, progress.fraction).key(format!("queue-progress-{id}")));
+        }
+        JobStatus::Converting => {
+            line = line.bar(progress_bar(t, None).key(format!("queue-progress-{id}")));
+        }
+        _ => {}
     }
-    about = about.child(
-        text(job.request.format.label())
-            .font(k.ty.small)
-            .color(k.c.text_muted),
-    );
-
-    let mut top = row().w_full().gap(8.0).center_y().child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(
-                text(title)
-                    .key(format!("queue-title-{}", job.id))
-                    .font(k.ty.body_medium)
-                    .color(k.c.text_base)
-                    .truncate(),
-            )
-            .child(about),
-    );
-    for &action in actions(&job.status) {
-        top = top.child(action_button(action, job, title, k));
-    }
-
-    let status = text(status_line(&job.status))
-        .key(format!("queue-status-{}", job.id))
-        .font(k.ty.small);
-    let status = match job.status {
-        JobStatus::Failed(_) => status.color(k.c.danger.fg).w_full().wrap(),
-        _ => status.color(k.c.text_muted).truncate(),
-    };
-
-    let mut item = col()
-        .role("listitem")
-        .w_full()
-        .px(16.0)
-        .pt(10.0)
-        .gap(6.0)
-        .child(top)
-        .child(status);
-    if let JobStatus::Downloading(p) = &job.status {
-        item = item.child(
-            rune_kit::Progress::new(p.fraction)
-                .height(3.0)
-                .color(k.c.text_accent)
-                .build(k)
-                .key(format!("queue-progress-{}", job.id))
-                .label("Download progress"),
-        );
-    }
-    item.child(el().w_full().h(1.0).mt(4.0).fill(k.c.border_base))
+    line.build(t)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,27 +301,29 @@ fn actions(status: &JobStatus) -> &'static [Action] {
     }
 }
 
-fn action_button(action: Action, job: &DownloadJob, title: &str, k: &Kit) -> El {
-    let id = job.id;
+fn action_button(action: Action, id: JobId, title: &str, t: &Theme) -> El {
     // Pause and Resume share a key so keyboard focus survives the switch.
-    let (label, key) = match action {
-        Action::Pause => ("Pause", "pause"),
-        Action::Resume => ("Resume", "pause"),
-        Action::Cancel => ("Cancel", "cancel"),
-        Action::Show => ("Show in folder", "show"),
-        Action::Retry => ("Try again", "retry"),
+    let (label, key, picture): (_, _, &'static Icon) = match action {
+        Action::Pause => ("Pause", "pause", &icons::PAUSE),
+        Action::Resume => ("Resume", "pause", &icons::PLAY),
+        Action::Cancel => ("Cancel", "cancel", &icons::CLOSE),
+        Action::Show => ("Show in folder", "show", &icons::FOLDER),
+        Action::Retry => ("Try again", "retry", &icons::RETRY),
     };
-    button(label)
-        .on_press(move |s: &mut Ui| match action {
+    icon_button(
+        t,
+        picture,
+        format!("{label}: {title}"),
+        move |s, _| match action {
             Action::Pause => s.send(Command::Pause(id)),
             Action::Resume => s.send(Command::Resume(id)),
             Action::Cancel => s.send(Command::Cancel(id)),
             Action::Retry => s.send(Command::Retry(id)),
             Action::Show => show(s, id),
-        })
-        .build(k)
-        .key(format!("queue-{key}-{id}"))
-        .label(format!("{label}: {title}"))
+        },
+    )
+    .key(format!("queue-{key}-{id}"))
+    .help(label)
 }
 
 fn show(s: &mut Ui, id: JobId) {
@@ -264,52 +395,32 @@ fn status_line(status: &JobStatus) -> String {
         JobStatus::Waiting => "Waiting".into(),
         JobStatus::Downloading(progress) => progress_line(progress),
         JobStatus::Converting => "Converting".into(),
-        JobStatus::Retrying {
-            attempt,
-            in_seconds,
-        } => {
-            format!(
-                "Trying again in {} (attempt {attempt})",
-                duration(*in_seconds)
-            )
-        }
+        JobStatus::Retrying { in_seconds, .. } => format!("Retry in {}", duration(*in_seconds)),
         JobStatus::Paused => "Paused".into(),
-        JobStatus::Done(path) => format!("Saved to {}", file_name(path)),
-        JobStatus::Failed(message) => message.clone(),
+        JobStatus::Done(_) => "Saved".into(),
+        JobStatus::Failed(_) => "Failed".into(),
         JobStatus::Cancelled => "Cancelled".into(),
     }
 }
 
+/// Percentage, speed and time left, with only what is known.
 fn progress_line(p: &Progress) -> String {
     let mut parts = Vec::new();
-    if let Some(fraction) = p.fraction {
-        parts.push(format!("{:.0}%", fraction.clamp(0.0, 1.0) * 100.0));
-    }
-    match p.total {
-        Some(total) => parts.push(size_of(p.downloaded, total)),
-        None if p.downloaded > 0 => parts.push(format!("{} downloaded", size(p.downloaded))),
+    match p.fraction {
+        Some(fraction) => parts.push(format!("{:.0}%", fraction.clamp(0.0, 1.0) * 100.0)),
+        None if p.downloaded > 0 => parts.push(size(p.downloaded)),
         None => {}
     }
     if let Some(speed) = p.bytes_per_second {
         parts.push(format!("{}/s", size(speed as u64)));
     }
     if let Some(seconds) = p.eta_seconds {
-        parts.push(format!("{} left", duration(seconds)));
+        parts.push(duration(seconds));
     }
     if parts.is_empty() {
         "Starting".into()
     } else {
-        parts.join(", ")
-    }
-}
-
-fn size_of(downloaded: u64, total: u64) -> String {
-    let (downloaded, total) = (size(downloaded), size(total));
-    match (downloaded.split_once(' '), total.split_once(' ')) {
-        (Some((number, unit)), Some((_, total_unit))) if unit == total_unit => {
-            format!("{number} of {total}")
-        }
-        _ => format!("{downloaded} of {total}"),
+        parts.join(" \u{b7} ")
     }
 }
 
@@ -324,11 +435,13 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn duration(seconds: u64) -> String {
-    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
-        (0, 0, s) => format!("{s} s"),
-        (0, m, s) => format!("{m} min {s} s"),
-        (h, m, _) => format!("{h} h {m} min"),
+/// `m:ss` or `h:mm:ss`.
+pub fn duration(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
 }
 
@@ -361,12 +474,11 @@ mod tests {
     }
 
     fn page(s: &Ui, _: &mut Cx<Ui>) -> El {
-        let k = Kit::neutral(true);
         col()
             .w_full()
             .h_full()
-            .fill(k.c.bg_base)
-            .child(view(s, &k, &mut Vec::new()))
+            .fill(theme().c.canvas)
+            .child(view(s, theme(), true))
     }
 
     fn window(jobs: Vec<DownloadJob>) -> (Runtime<Ui>, Sent) {
@@ -442,19 +554,11 @@ mod tests {
         for (bytes, words) in cases {
             assert_eq!(size(bytes), words);
         }
-        assert_eq!(size_of(3_100_000, 7_400_000), "3.1 of 7.4 MB");
-        assert_eq!(size_of(900_000, 7_400_000), "900 KB of 7.4 MB");
     }
 
     #[test]
-    fn durations_use_at_most_two_units() {
-        for (seconds, words) in [
-            (0, "0 s"),
-            (59, "59 s"),
-            (60, "1 min 0 s"),
-            (3_599, "59 min 59 s"),
-            (3_720, "1 h 2 min"),
-        ] {
+    fn durations_read_like_a_player() {
+        for (seconds, words) in [(0, "0:00"), (59, "0:59"), (71, "1:11"), (3_720, "1:02:00")] {
             assert_eq!(duration(seconds), words);
         }
     }
@@ -463,7 +567,7 @@ mod tests {
     fn progress_shows_only_what_is_known() {
         assert_eq!(
             progress_line(&progress()),
-            "42%, 3.1 of 7.4 MB, 1.2 MB/s, 4 s left"
+            "42% \u{b7} 1.2 MB/s \u{b7} 0:04"
         );
         assert_eq!(progress_line(&Progress::default()), "Starting");
         let unknown_size = Progress {
@@ -471,7 +575,7 @@ mod tests {
             bytes_per_second: Some(80_000.0),
             ..Default::default()
         };
-        assert_eq!(progress_line(&unknown_size), "3.1 MB downloaded, 80 KB/s");
+        assert_eq!(progress_line(&unknown_size), "3.1 MB \u{b7} 80 KB/s");
     }
 
     #[test]
@@ -479,12 +583,12 @@ mod tests {
         use Action::*;
         let expected: [(&str, &[Action]); 8] = [
             ("Waiting", &[Cancel]),
-            ("42%, 3.1 of 7.4 MB, 1.2 MB/s, 4 s left", &[Pause, Cancel]),
+            ("42% \u{b7} 1.2 MB/s \u{b7} 0:04", &[Pause, Cancel]),
             ("Converting", &[Pause, Cancel]),
-            ("Trying again in 12 s (attempt 2)", &[Pause, Cancel]),
+            ("Retry in 0:12", &[Pause, Cancel]),
             ("Paused", &[Resume, Cancel]),
-            ("Saved to missing.mp3", &[Show]),
-            ("The site said no.", &[Retry]),
+            ("Saved", &[Show]),
+            ("Failed", &[Retry]),
             ("Cancelled", &[Retry]),
         ];
         for (status, (words, buttons)) in every_status().iter().zip(expected) {
@@ -530,6 +634,56 @@ mod tests {
     }
 
     #[test]
+    fn pause_all_holds_back_waiting_jobs_first_and_resume_all_undoes_it() {
+        let jobs = |status: [JobStatus; 3]| (1..).zip(status).map(|(id, s)| job(id, s)).collect();
+        let (mut rt, sent) = window(jobs([
+            JobStatus::Downloading(progress()),
+            JobStatus::Waiting,
+            JobStatus::Cancelled,
+        ]));
+        rt.click("queue-pause-all");
+        assert_eq!(*sent.borrow(), [Command::Pause(2), Command::Pause(1)]);
+
+        let (mut rt, sent) = window(jobs([
+            JobStatus::Paused,
+            JobStatus::Cancelled,
+            JobStatus::Paused,
+        ]));
+        rt.click("queue-pause-all");
+        assert_eq!(*sent.borrow(), [Command::Resume(1), Command::Resume(3)]);
+    }
+
+    #[test]
+    fn the_summary_counts_and_adds_up_speeds() {
+        let downloading = || JobStatus::Downloading(progress());
+        let jobs: Vec<_> = (1..)
+            .zip([downloading(), downloading(), JobStatus::Waiting])
+            .map(|(id, status)| job(id, status))
+            .collect();
+        assert_eq!(
+            summary(&jobs),
+            "2 downloading \u{b7} 2.4 MB/s total \u{b7} 1 waiting"
+        );
+        assert_eq!(summary(&[job(1, JobStatus::Cancelled)]), "All done");
+    }
+
+    #[test]
+    fn what_needs_attention_comes_first() {
+        let jobs: Vec<_> = (1..)
+            .zip([
+                JobStatus::Done("a.mp3".into()),
+                JobStatus::Failed("No.".into()),
+                JobStatus::Waiting,
+                JobStatus::Cancelled,
+                JobStatus::Converting,
+                JobStatus::Paused,
+            ])
+            .map(|(id, status)| job(id, status))
+            .collect();
+        assert_eq!(order(&jobs), [5, 3, 6, 2, 4, 1]);
+    }
+
+    #[test]
     fn showing_a_missing_file_explains_instead_of_opening_a_folder() {
         let (mut rt, sent) = window(vec![job(1, JobStatus::Done("music/missing.mp3".into()))]);
         rt.click("queue-show-1");
@@ -551,10 +705,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_list_builds_only_nearby_rows_newest_first() {
+    fn a_long_list_builds_only_nearby_rows_in_running_order() {
         let (rt, _) = window((1..=800).map(|id| job(id, JobStatus::Waiting)).collect());
-        assert!(rect(&rt, "queue-job-800")[1] < rect(&rt, "queue-job-799")[1]);
-        assert!(rt.find("queue-job-1").is_none());
+        assert!(rect(&rt, "queue-job-1")[1] < rect(&rt, "queue-job-2")[1]);
+        assert!(rt.find("queue-job-800").is_none());
     }
 
     #[test]
@@ -581,8 +735,9 @@ mod tests {
                 x + w
             );
         }
-        assert!(rect(&rt, "queue-status-7")[3] > 2.0 * rect(&rt, "queue-status-9")[3]);
-        let (above, below) = (rect(&rt, "queue-job-7"), rect(&rt, "queue-job-6"));
+        let error = |id| rect(&rt, &format!("queue-error-{id}"));
+        assert!(error(7)[3] > 2.0 * error(9)[3]);
+        let (above, below) = (rect(&rt, "queue-job-9"), rect(&rt, "queue-job-7"));
         assert!(
             (above[1] + above[3] - below[1]).abs() < 1.0,
             "rows neither overlap nor gap"
