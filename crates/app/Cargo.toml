@@ -1,0 +1,12 @@
+[package]
+name = "sona"
+description = "Music and media downloader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rune.workspace = true
+sona-core.workspace = true
+sona-ui.workspace = true

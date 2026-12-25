@@ -1,0 +1,12 @@
+[package]
+name = "sona-ui"
+description = "Sona's window, built with Rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
+sona-core.workspace = true
