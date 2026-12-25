@@ -19,6 +19,8 @@ pub struct MediaMetadata {
     pub seconds: Option<f64>,
     pub thumbnail: Option<String>,
     pub site: String,
+    /// The playlist or album page this was added from.
+    pub playlist: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +190,11 @@ pub enum QueueEvent {
         results: Vec<MediaMetadata>,
     },
     History(Vec<HistoryEntry>),
+    /// The cover at this `thumbnail` address is saved at `path`. Sent once per address.
+    Art {
+        url: String,
+        path: PathBuf,
+    },
     ConfigSaved(super::Config),
     /// A problem that belongs to no single job.
     Problem(String),

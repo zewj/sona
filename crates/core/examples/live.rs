@@ -3,8 +3,8 @@
 
 use sona_core::config::Paths;
 use sona_core::{
-    Command, Config, Engine, FormatPreset, JobId, JobStatus, Quality, QueueEvent, SearchSite,
-    ToolStatus,
+    Command, Config, Engine, FormatPreset, JobId, JobStatus, MediaMetadata, Quality, QueueEvent,
+    SearchSite, ToolStatus,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ struct Session {
     history: usize,
     ready: bool,
     problems: Vec<String>,
+    /// Covers named by events, and whether they arrived.
+    covers: BTreeMap<String, bool>,
 }
 
 impl Session {
@@ -41,6 +43,7 @@ impl Session {
             history: 0,
             ready: false,
             problems: Vec::new(),
+            covers: BTreeMap::new(),
         }
     }
 
@@ -53,11 +56,22 @@ impl Session {
         });
     }
 
+    fn wants(&mut self, media: &MediaMetadata) {
+        if let Some(url) = &media.thumbnail {
+            self.covers.entry(url.clone()).or_default();
+        }
+    }
+
     fn note(&mut self, event: QueueEvent) {
         let at = self.started.elapsed().as_secs_f32();
         match event {
             QueueEvent::Added(job) => {
-                println!("{at:6.1}s added {} {}", job.id, job.request.media.url);
+                let media = &job.request.media;
+                self.wants(media);
+                println!(
+                    "{at:6.1}s added {} {} from {:?}",
+                    job.id, media.url, media.playlist
+                );
                 self.jobs
                     .insert(job.id, (job.request.media.url, job.status));
             }
@@ -70,9 +84,10 @@ impl Session {
                 self.jobs.get_mut(&id).unwrap().1 = status;
             }
             QueueEvent::Metadata(id, media) => {
+                self.wants(&media);
                 println!(
-                    "{at:6.1}s job {id} is {:?} by {:?}",
-                    media.title, media.artist
+                    "{at:6.1}s job {id} is {:?} by {:?} from {:?}",
+                    media.title, media.artist, media.playlist
                 );
             }
             QueueEvent::Tools(status) => {
@@ -83,8 +98,18 @@ impl Session {
             QueueEvent::SearchResults { query, results } => {
                 println!("{at:6.1}s {} results for {query:?}", results.len());
                 self.results = Some(results.len());
+                results.iter().for_each(|media| self.wants(media));
             }
-            QueueEvent::History(entries) => self.history = entries.len(),
+            QueueEvent::History(entries) => {
+                self.history = entries.len();
+                entries.iter().for_each(|e| self.wants(&e.request.media));
+            }
+            QueueEvent::Art { url, path } => {
+                let size = path.metadata().expect("the cover is on disk").len();
+                println!("{at:6.1}s cover {size} bytes {} for {url}", path.display());
+                let before = self.covers.insert(url, true);
+                assert_eq!(before, Some(false), "a cover comes once, after its item");
+            }
             QueueEvent::Problem(text) => {
                 println!("{at:6.1}s problem: {text}");
                 self.problems.push(text);
@@ -154,6 +179,9 @@ fn main() {
             && s.jobs.values().all(|(_, status)| status.is_finished())
     });
     assert!(s.results > Some(0));
+    s.until("every cover arrived", 30, |s| {
+        s.covers.values().all(|here| *here)
+    });
     let saved = s
         .jobs
         .values()

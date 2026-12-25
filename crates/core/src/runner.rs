@@ -220,6 +220,7 @@ fn merge(media: &mut MediaMetadata, new: MediaMetadata) {
         seconds: new.seconds.or(old.seconds),
         thumbnail: new.thumbnail.or(old.thumbnail),
         site: text(new.site, old.site),
+        playlist: new.playlist.or(old.playlist),
     };
 }
 
@@ -282,6 +283,7 @@ mod tests {
                 url: "https://example.com/song".into(),
                 title: Some("Old title".into()),
                 album: Some("Album".into()),
+                playlist: Some("Mix".into()),
                 ..Default::default()
             },
             format: FormatPreset::Mp3,
@@ -359,6 +361,7 @@ mod tests {
         assert_eq!(media.url, "https://example.com/song");
         assert_eq!(media.title.as_deref(), Some("New title"));
         assert_eq!(media.album.as_deref(), Some("Album"));
+        assert_eq!(media.playlist.as_deref(), Some("Mix"));
         let statuses = seen.statuses();
         assert_eq!(statuses[0], JobStatus::Downloading(Progress::default()));
         assert_eq!(statuses[1], JobStatus::Downloading(progress(1)));

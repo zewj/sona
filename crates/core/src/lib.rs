@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod config;
+mod covers;
 pub mod engine;
 pub mod error;
 pub mod history;

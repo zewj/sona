@@ -34,6 +34,8 @@ pub struct Paths {
     pub bin: PathBuf,
     /// Unfinished downloads, one folder per job, on the same drive as `bin`.
     pub work: PathBuf,
+    /// Cover images, named after their address.
+    pub art: PathBuf,
 }
 
 impl Paths {
@@ -43,6 +45,7 @@ impl Paths {
             database: root.join("sona.db"),
             bin: root.join("bin"),
             work: root.join("work"),
+            art: root.join("art"),
         }
     }
 }

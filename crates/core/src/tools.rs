@@ -49,7 +49,7 @@ pub async fn prepare(
     let setup = Setup {
         paths,
         proxy: config.proxy.trim(),
-        client: client(config.proxy.trim())?,
+        client: client(config.proxy.trim(), true)?,
         report,
     };
     let ytdlp = match custom(&config.ytdlp_path) {
@@ -365,9 +365,9 @@ impl Setup<'_> {
     }
 }
 
-fn client(proxy: &str) -> Result<reqwest::Client> {
+pub(crate) fn client(proxy: &str, https_only: bool) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
-        .https_only(true)
+        .https_only(https_only)
         .user_agent(concat!("sona/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(STALL_TIMEOUT);
@@ -379,7 +379,7 @@ fn client(proxy: &str) -> Result<reqwest::Client> {
 }
 
 /// Gives the root cause, without the address, which can hold a signed link.
-fn network(error: reqwest::Error) -> Error {
+pub(crate) fn network(error: reqwest::Error) -> Error {
     let error = error.without_url();
     let mut cause: &dyn std::error::Error = &error;
     while let Some(source) = cause.source() {
@@ -632,8 +632,8 @@ mod tests {
 
     #[test]
     fn a_bad_proxy_is_an_input_error() {
-        assert!(matches!(client("http://"), Err(Error::Input(_))));
-        assert!(client("socks5://127.0.0.1:1080").is_ok());
+        assert!(matches!(client("http://", true), Err(Error::Input(_))));
+        assert!(client("socks5://127.0.0.1:1080", true).is_ok());
     }
 
     /// Downloads about 140 MB.

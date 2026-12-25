@@ -300,6 +300,7 @@ mod tests {
                 seconds: Some(61.5),
                 thumbnail: None,
                 site: "Example".into(),
+                playlist: Some("Best of".into()),
             },
             format: FormatPreset::Flac,
             quality: Quality::Kbps320,
@@ -532,6 +533,27 @@ mod tests {
             error.to_string().contains("another program is using them"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn media_saved_before_playlists_existed_still_loads() {
+        let temp = TempFolder::new();
+        let mut store = temp.open();
+        store.add(&song("a")).unwrap();
+        finish(&mut store, &song("b"));
+        let changed = store.db.execute(
+            "UPDATE jobs SET media = json_remove(media, '$.playlist')",
+            [],
+        );
+        assert_eq!(changed, Ok(2));
+        drop(store);
+
+        let store = temp.open();
+        let (job, past) = (store.unfinished().unwrap(), store.history("").unwrap());
+        for media in [&job[0].request.media, &past[0].request.media] {
+            assert_eq!(media.playlist, None);
+            assert_eq!(media.artist.as_deref(), Some("Björk"));
+        }
     }
 
     #[test]

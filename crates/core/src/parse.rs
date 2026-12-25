@@ -44,7 +44,7 @@ pub fn resolved(json: &str) -> Result<Vec<MediaMetadata>> {
     if !json.is_empty() {
         let value = serde_json::from_str(json)
             .map_err(|_| Error::Source("Couldn't read the site's answer. Try again.".into()))?;
-        collect(&value, &mut found);
+        collect(&value, None, &mut found);
     }
     if found.is_empty() {
         return Err(Error::Source(
@@ -54,13 +54,22 @@ pub fn resolved(json: &str) -> Result<Vec<MediaMetadata>> {
     Ok(found)
 }
 
-fn collect(value: &Value, found: &mut Vec<MediaMetadata>) {
+/// The outermost list names the page the link opened, so inner ones keep its name.
+fn collect(value: &Value, playlist: Option<String>, found: &mut Vec<MediaMetadata>) {
     if let Some(entries) = value.get("entries") {
+        let is_search = value["extractor_key"]
+            .as_str()
+            .is_some_and(|site| site.contains("Search"));
+        let is_playlist = value["_type"] == "playlist" && !is_search;
+        let playlist = playlist.or_else(|| text(&value["title"]).filter(|_| is_playlist));
         for entry in entries.as_array().into_iter().flatten() {
-            collect(entry, found);
+            collect(entry, playlist.clone(), found);
         }
     } else if value.is_object() {
-        let media = metadata(value);
+        let media = MediaMetadata {
+            playlist,
+            ..metadata(value)
+        };
         if !media.url.is_empty() {
             found.push(media);
         }
@@ -69,13 +78,8 @@ fn collect(value: &Value, found: &mut Vec<MediaMetadata>) {
 
 fn metadata(value: &Value) -> MediaMetadata {
     let text = |keys: &[&str]| keys.iter().find_map(|key| text(&value[*key]));
-    let last_thumbnail = || {
-        value["thumbnails"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find_map(|thumbnail| self::text(&thumbnail["url"]))
-    };
+    let thumbnails = || value["thumbnails"].as_array().into_iter().flatten();
+    let last_thumbnail = || thumbnails().rev().find_map(|t| self::text(&t["url"]));
     MediaMetadata {
         id: text(&["id"]).unwrap_or_default(),
         // Outside flat lists `url` is the media file itself, so the page comes first.
@@ -88,9 +92,25 @@ fn metadata(value: &Value) -> MediaMetadata {
             .map(|track| track as u32)
             .filter(|track| *track > 0),
         seconds: number(&value["duration"]),
-        thumbnail: text(&["thumbnail"]).or_else(last_thumbnail),
+        thumbnail: small_thumbnail(thumbnails())
+            .or_else(|| text(&["thumbnail"]))
+            .or_else(last_thumbnail),
         site: text(&["extractor_key", "ie_key"]).unwrap_or_default(),
+        playlist: None,
     }
+}
+
+/// The smallest one that fills a 48 px square at 2x scaling.
+fn small_thumbnail<'a>(thumbnails: impl Iterator<Item = &'a Value>) -> Option<String> {
+    thumbnails
+        .filter_map(|thumbnail| {
+            let width = number(&thumbnail["width"])?;
+            let tall = number(&thumbnail["height"]).is_none_or(|height| height >= 96.0);
+            let fits = tall && (120.0..=400.0).contains(&width);
+            fits.then_some((width, text(&thumbnail["url"])?))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, url)| url)
 }
 
 fn progress(value: &Value) -> Progress {
@@ -278,6 +298,7 @@ mod tests {
             seconds: Some(80.862),
             thumbnail: Some("https://i1.sndcdn.com/artworks-original.jpg".into()),
             site: "Soundcloud".into(),
+            playlist: None,
         };
         assert_eq!(line(text), Some(Line::Metadata(expected)));
     }
@@ -412,6 +433,50 @@ mod tests {
             (found[1].url.as_str(), &found[1].title),
             ("https://soundcloud.com/a/b", &None)
         );
+    }
+
+    #[test]
+    fn picks_a_small_cover() {
+        // Shapes from yt-dlp 2026: YouTube playlist, SoundCloud, Bandcamp and a list without sizes.
+        for (json, expected) in [
+            (
+                r#"{"thumbnails": [{"url": "168", "width": 168, "height": 94}, {"url": "196", "width": 196, "height": 110}, {"url": "336", "width": 336, "height": 188}]}"#,
+                "196",
+            ),
+            (
+                r#"{"thumbnail": "original", "thumbnails": [{"url": "large", "width": 100, "height": 100}, {"url": "t500x500", "width": 500, "height": 500}, {"url": "crop", "width": 400, "height": 400}, {"url": "t300x300", "width": 300, "height": 300}, {"url": "original"}]}"#,
+                "t300x300",
+            ),
+            (
+                r#"{"thumbnail": "only", "thumbnails": [{"url": "only"}]}"#,
+                "only",
+            ),
+            (r#"{"thumbnail": "best", "thumbnails": null}"#, "best"),
+            (r#"{"thumbnails": [{"url": "a"}, {"url": "b"}]}"#, "b"),
+        ] {
+            let value = serde_json::from_str(json).unwrap();
+            assert_eq!(metadata(&value).thumbnail.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn names_the_playlist_but_not_a_search_or_a_single_item() {
+        let playlists = |json: &str| -> Vec<Option<String>> {
+            let found = resolved(json).unwrap();
+            found.into_iter().map(|media| media.playlist).collect()
+        };
+        let set = r#"{"_type": "playlist", "extractor_key": "SoundcloudSet", "title": "The EP", "entries": [{"url": "a"}, {"_type": "playlist", "title": "Inner", "entries": [{"url": "b"}]}]}"#;
+        assert_eq!(
+            playlists(set),
+            [Some("The EP".into()), Some("The EP".into())]
+        );
+        for search in ["YoutubeSearch", "SoundcloudSearch", "YoutubeSearchURL"] {
+            let json = format!(
+                r#"{{"_type": "playlist", "extractor_key": "{search}", "title": "words", "entries": [{{"url": "a"}}]}}"#
+            );
+            assert_eq!(playlists(&json), [None], "{search}");
+        }
+        assert_eq!(playlists(r#"{"url": "a", "title": "Song"}"#), [None]);
     }
 
     #[test]

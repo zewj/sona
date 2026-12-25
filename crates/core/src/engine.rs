@@ -1,6 +1,7 @@
 //! Owns the queue and runs jobs side by side.
 
 use crate::config::Paths;
+use crate::covers::{self, Covers};
 use crate::history::Store;
 use crate::ingest::{self, Ingest};
 use crate::process::{self, Control, Exit};
@@ -227,7 +228,7 @@ struct Supervisor<D, W> {
     work: Arc<W>,
     paths: Paths,
     config: Config,
-    events: UnboundedSender<QueueEvent>,
+    events: Arc<Covers>,
     inbox: UnboundedSender<Msg>,
     jobs: Vec<DownloadJob>,
     /// Keyed by a number that is new for every start, so late messages can't reach a newer run.
@@ -254,9 +255,9 @@ impl<D: Db, W: Work> Supervisor<D, W> {
         Self {
             db,
             work: Arc::new(work),
+            events: Covers::new(&paths, events),
             paths,
             config,
-            events,
             inbox,
             jobs: Vec::new(),
             runs: BTreeMap::new(),
@@ -273,6 +274,11 @@ impl<D: Db, W: Work> Supervisor<D, W> {
     fn open(&mut self, jobs: Vec<DownloadJob>, problem: Option<String>) {
         self.jobs = jobs;
         self.delete_orphans();
+        covers::prune(&self.paths.art);
+        // Broken settings may have named a proxy, so covers wait until they are saved again.
+        if problem.is_none() {
+            self.events.set_proxy(&self.config.proxy);
+        }
         self.emit(QueueEvent::ConfigSaved(self.config.clone()));
         for job in &self.jobs {
             self.emit(QueueEvent::Added(job.clone()));
@@ -459,6 +465,7 @@ impl<D: Db, W: Work> Supervisor<D, W> {
         let new_tools = config.ytdlp_path != self.config.ytdlp_path
             || config.ffmpeg_path != self.config.ffmpeg_path;
         self.config = config.clone();
+        self.events.set_proxy(&config.proxy);
         self.emit(QueueEvent::ConfigSaved(config));
         if new_tools {
             match &mut self.tools {
@@ -474,7 +481,7 @@ impl<D: Db, W: Work> Supervisor<D, W> {
         let (work, config, events) = (self.work.clone(), self.config.clone(), self.events.clone());
         let task = async move {
             let report = move |status| {
-                let _ = events.send(QueueEvent::Tools(status));
+                events.send(QueueEvent::Tools(status));
             };
             work.prepare(&config, &report).await
         };
@@ -655,9 +662,8 @@ impl<D: Db, W: Work> Supervisor<D, W> {
         }
     }
 
-    /// The front end may be gone already, which is fine.
     fn emit(&self, event: QueueEvent) {
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     /// `end` gets `None` if the task panicked, so nothing waits for it forever.
@@ -714,12 +720,10 @@ async fn look_up<W: Work>(
     lookup: Lookup,
     tools: ToolPaths,
     config: Config,
-    events: UnboundedSender<QueueEvent>,
+    events: Arc<Covers>,
     inbox: UnboundedSender<Msg>,
 ) {
-    let problem = |text| {
-        let _ = events.send(QueueEvent::Problem(text));
-    };
+    let problem = |text| events.send(QueueEvent::Problem(text));
     match lookup.what {
         Ingest::Links(links) => {
             for link in links {
@@ -742,7 +746,7 @@ async fn look_up<W: Work>(
         }
         Ingest::Search { query, target } => match work.look_up(&target, &tools, &config).await {
             Ok(results) => {
-                let _ = events.send(QueueEvent::SearchResults { query, results });
+                events.send(QueueEvent::SearchResults { query, results });
             }
             Err(e) => problem(e.to_string()),
         },
@@ -1294,6 +1298,63 @@ mod tests {
             QueueEvent::Status(1, JobStatus::Failed(_))
         ));
         assert_eq!(rig.db.0.lock().unwrap()[0].request, request("Better"));
+    }
+
+    #[tokio::test]
+    async fn jobs_updates_and_history_bring_their_covers() {
+        let covered = |title: &str, url: &str| MediaMetadata {
+            thumbnail: Some(url.into()),
+            ..media(title)
+        };
+        let folder = Folder::new();
+        let art = folder.0.join("art");
+        std::fs::create_dir_all(&art).unwrap();
+        // SHA-256 of "a", "b" and "c".
+        let events = [
+            (
+                "a",
+                "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            ),
+            (
+                "b",
+                "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            ),
+            (
+                "c",
+                "2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+            ),
+        ]
+        .map(|(url, name)| {
+            let path = art.join(format!("{name}.webp"));
+            std::fs::write(&path, "x").unwrap();
+            let url = url.into();
+            QueueEvent::Art { url, path }
+        });
+        let [a, b, c] = events;
+        let past = DownloadJob {
+            id: 1,
+            request: JobRequest {
+                media: covered("old", "a"),
+                ..request("")
+            },
+            status: done(),
+        };
+        let mut rig = rig_with(1, Vec::new(), folder);
+        rig.db.0.lock().unwrap().push(past);
+        rig.send(Command::SearchHistory(String::new()));
+        rig.until(a).await;
+        rig.tools.send(Ok(tool_paths())).unwrap();
+        rig.send(Command::Add(JobRequest {
+            media: covered("2", "b"),
+            ..request("")
+        }));
+        rig.until(b).await;
+        let update = Update::Metadata(covered("2", "c"));
+        let run = rig.started().await;
+        run.steps.send(Step::Update(update)).unwrap();
+        rig.until(c).await;
+        let again = rig.settle().await;
+        assert!(!again.iter().any(|e| matches!(e, QueueEvent::Art { .. })));
     }
 
     #[tokio::test]
