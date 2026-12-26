@@ -168,13 +168,14 @@ fn main() {
     s.submit(SOUNDCLOUD, FormatPreset::Mp3, Quality::Kbps192);
     s.submit(YOUTUBE, FormatPreset::Opus, Quality::Best);
     s.submit(YOUTUBE, FormatPreset::Flac, Quality::Best);
+    s.submit(YOUTUBE, FormatPreset::Wav, Quality::Best);
     s.submit(YOUTUBE, FormatPreset::Video, Quality::Best);
     s.submit(PLAYLIST, FormatPreset::M4a, Quality::Best);
     s.submit(DEAD, FormatPreset::M4a, Quality::Best);
     s.submit("me at the zoo", FormatPreset::M4a, Quality::Best);
     s.until("search results", 60, |s| s.results.is_some());
     s.until("every job ended", 150, |s| {
-        s.jobs.len() >= 10
+        s.jobs.len() >= 11
             && !s.problems.is_empty()
             && s.jobs.values().all(|(_, status)| status.is_finished())
     });

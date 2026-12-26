@@ -67,7 +67,11 @@ pub fn download(
         push(&mut args, &["--audio-quality", quality]);
     }
 
-    push(&mut args, &["--embed-metadata", "--embed-thumbnail"]);
+    push(&mut args, &["--embed-metadata"]);
+    // yt-dlp can't put a cover in a WAV file, and fails the download if asked to.
+    if format != FormatPreset::Wav {
+        push(&mut args, &["--embed-thumbnail"]);
+    }
     push(
         &mut args,
         &["--progress", "--newline", "--progress-template", PROGRESS],
@@ -193,6 +197,7 @@ mod tests {
             FormatPreset::Mp3,
             FormatPreset::Opus,
             FormatPreset::Flac,
+            FormatPreset::Wav,
         ] {
             for (quality, expected) in Quality::ALL.into_iter().zip(["0", "320K", "192K", "128K"]) {
                 let args = download_url(URL, format, quality);
@@ -204,6 +209,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wav_gets_tags_but_no_cover() {
+        let args = download_url(URL, FormatPreset::Wav, Quality::Best);
+        assert!(args.iter().any(|arg| arg == "--embed-metadata"));
+        assert!(!args.iter().any(|arg| arg == "--embed-thumbnail"));
     }
 
     #[test]

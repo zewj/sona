@@ -9,9 +9,9 @@ Download only what you have the right to: your own uploads, music you bought, or
 ## What it does
 
 - Takes links to tracks, albums and playlists from YouTube, SoundCloud and Bandcamp, or words to search for on YouTube or SoundCloud.
-- Saves M4A, MP3, Opus, FLAC or MP4 video. M4A, MP3 and Opus have a bitrate setting. FLAC made from a compressed stream is larger but sounds no better.
+- Saves M4A, MP3, Opus, FLAC, WAV or MP4 video. M4A, MP3 and Opus have a bitrate setting. FLAC or WAV made from a compressed stream is larger but sounds no better.
 - Runs up to 8 downloads at once. Each can be paused, resumed, cancelled or retried.
-- Adds the title, artist, album, track number and cover art when the site provides them.
+- Adds the title, artist, album, track number and cover art when the site provides them. WAV files get no cover art.
 - Keeps a searchable library of finished downloads, as a list or as covers, and groups songs that came from the same playlist.
 
 ## Shortcuts

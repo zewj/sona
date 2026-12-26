@@ -31,6 +31,7 @@ pub enum FormatPreset {
     Mp3,
     Opus,
     Flac,
+    Wav,
     /// Video with sound, as mp4.
     Video,
 }
@@ -54,7 +55,14 @@ pub enum SearchSite {
 }
 
 impl FormatPreset {
-    pub const ALL: [Self; 5] = [Self::M4a, Self::Mp3, Self::Opus, Self::Flac, Self::Video];
+    pub const ALL: [Self; 6] = [
+        Self::M4a,
+        Self::Mp3,
+        Self::Opus,
+        Self::Flac,
+        Self::Wav,
+        Self::Video,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -62,6 +70,7 @@ impl FormatPreset {
             Self::Mp3 => "MP3",
             Self::Opus => "Opus",
             Self::Flac => "FLAC",
+            Self::Wav => "WAV",
             Self::Video => "Video",
         }
     }
@@ -72,11 +81,12 @@ impl FormatPreset {
             Self::Mp3 => "mp3",
             Self::Opus => "opus",
             Self::Flac => "flac",
+            Self::Wav => "wav",
             Self::Video => "mp4",
         }
     }
 
-    /// FLAC is lossless and video keeps its own sound, so a bitrate means nothing for them.
+    /// FLAC and WAV are lossless and video keeps its own sound, so a bitrate means nothing for them.
     pub fn has_quality(self) -> bool {
         matches!(self, Self::M4a | Self::Mp3 | Self::Opus)
     }
