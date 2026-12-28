@@ -17,6 +17,7 @@ const YOUTUBE: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 const PLAYLIST: &str = "https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep";
 const DEAD: &str = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
 const LARGE: &str = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+const SPOTIFY: &str = "https://open.spotify.com/track/1VsTvfmPwrJxIP5idldxX7";
 
 struct Session {
     engine: Engine,
@@ -171,11 +172,12 @@ fn main() {
     s.submit(YOUTUBE, FormatPreset::Wav, Quality::Best);
     s.submit(YOUTUBE, FormatPreset::Video, Quality::Best);
     s.submit(PLAYLIST, FormatPreset::M4a, Quality::Best);
+    s.submit(SPOTIFY, FormatPreset::Mp3, Quality::Best);
     s.submit(DEAD, FormatPreset::M4a, Quality::Best);
     s.submit("me at the zoo", FormatPreset::M4a, Quality::Best);
     s.until("search results", 60, |s| s.results.is_some());
     s.until("every job ended", 150, |s| {
-        s.jobs.len() >= 11
+        s.jobs.len() >= 12
             && !s.problems.is_empty()
             && s.jobs.values().all(|(_, status)| status.is_finished())
     });

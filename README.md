@@ -9,6 +9,7 @@ Download only what you have the right to: your own uploads, music you bought, or
 ## What it does
 
 - Takes links to tracks, albums and playlists from YouTube, SoundCloud and Bandcamp, or words to search for on YouTube or SoundCloud.
+- Takes links to single songs on Spotify. Spotify's own audio is copy-protected, so Sona finds the same song on YouTube and names it as Spotify does. The cover saved in the file is YouTube's.
 - Saves M4A, MP3, Opus, FLAC, WAV or MP4 video. M4A, MP3 and Opus have a bitrate setting. FLAC or WAV made from a compressed stream is larger but sounds no better.
 - Runs up to 8 downloads at once. Each can be paused, resumed, cancelled or retried.
 - Adds the title, artist, album, track number and cover art when the site provides them. WAV files get no cover art.

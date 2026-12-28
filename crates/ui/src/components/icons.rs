@@ -39,4 +39,5 @@ icons! {
     YOUTUBE = r#"<rect x="1.8" y="3.8" width="12.4" height="8.4" rx="2.6"/><path d="M7 6.4V9.6L9.8 8Z" fill="currentColor"/>"#;
     SOUNDCLOUD = r#"<path d="M2.2 9.2V11.2M4.4 7.4V11.4M6.6 6V11.4M8.6 11.4V4.8A3.2 3.2 0 0 1 12 7.8A1.9 1.9 0 1 1 12.2 11.4Z"/>"#;
     BANDCAMP = r#"<path d="M5.4 4.4H13.6L10.6 11.6H2.4Z"/>"#;
+    SPOTIFY = r#"<circle cx="8" cy="8" r="6"/><path d="M4.8 6.3Q8.2 5.2 11.4 6.8M5.2 8.5Q8 7.6 10.8 8.9M5.6 10.6Q8 9.9 10.1 10.9"/>"#;
 }

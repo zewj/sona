@@ -1,7 +1,7 @@
 //! Builds yt-dlp command lines.
 
 use crate::tools::ToolPaths;
-use crate::{Config, FormatPreset, JobRequest, Quality};
+use crate::{Config, FormatPreset, JobRequest, Quality, spotify};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -68,6 +68,17 @@ pub fn download(
     }
 
     push(&mut args, &["--embed-metadata"]);
+    if request.media.site == spotify::SITE {
+        let tags = [
+            ("meta_title", &request.media.title),
+            ("meta_artist", &request.media.artist),
+        ];
+        for (field, value) in tags {
+            if let Some(value) = value {
+                push(&mut args, &["--parse-metadata", &set_tag(field, value)]);
+            }
+        }
+    }
     // yt-dlp can't put a cover in a WAV file, and fails the download if asked to.
     if format != FormatPreset::Wav {
         push(&mut args, &["--embed-thumbnail"]);
@@ -79,6 +90,13 @@ pub fn download(
     push(&mut args, &["--print", METADATA, "--print", FILE]);
     push(&mut args, &["--", &request.media.url]);
     args
+}
+
+/// A `--parse-metadata` rule that sets `field` to exactly `value`.
+/// The spaces keep yt-dlp from reading a one-word value as a field name.
+fn set_tag(field: &str, value: &str) -> String {
+    let value = value.replace('%', "%%").replace(':', "\\:");
+    format!(" {value} : %({field})s ")
 }
 
 /// Looks up a link or an `ytsearch5:`-style query without downloading, as one JSON document.
@@ -140,6 +158,30 @@ mod tests {
         args.into_iter()
             .map(|arg| arg.into_string().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn spotify_names_are_written_to_the_file() {
+        assert_eq!(
+            set_tag("meta_title", "100%: Go"),
+            " 100%%\\: Go : %(meta_title)s "
+        );
+        let request = |site: &str| JobRequest {
+            media: MediaMetadata {
+                url: URL.into(),
+                title: Some("Song".into()),
+                site: site.into(),
+                ..Default::default()
+            },
+            format: FormatPreset::Mp3,
+            quality: Quality::Best,
+        };
+        let args = |site| {
+            let work = Path::new("work");
+            strings(download(&request(site), &tools(None), &config(""), work))
+        };
+        assert!(args("Spotify").contains(&" Song : %(meta_title)s ".into()));
+        assert!(!args("Youtube").contains(&"--parse-metadata".into()));
     }
 
     fn download_url(url: &str, format: FormatPreset, quality: Quality) -> Vec<String> {

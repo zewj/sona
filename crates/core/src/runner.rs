@@ -5,7 +5,7 @@ use crate::process::{Control, Exit};
 use crate::tools::ToolPaths;
 use crate::{
     Config, Error, JobRequest, JobStatus, MediaMetadata, Progress, Result, args, ingest, naming,
-    parse, process, saving,
+    parse, process, saving, spotify,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -207,8 +207,14 @@ fn stopped(control: &watch::Receiver<Control>) -> Option<JobStatus> {
 }
 
 /// Takes what `new` knows and keeps the rest.
-fn merge(media: &mut MediaMetadata, new: MediaMetadata) {
+fn merge(media: &mut MediaMetadata, mut new: MediaMetadata) {
     let old = std::mem::take(media);
+    if old.site == spotify::SITE {
+        new.title = None;
+        new.artist = None;
+        new.thumbnail = None;
+        new.site.clear();
+    }
     let text = |new: String, old| if new.is_empty() { old } else { new };
     *media = MediaMetadata {
         id: text(new.id, old.id),
@@ -289,6 +295,25 @@ mod tests {
             format: FormatPreset::Mp3,
             quality: Quality::Best,
         }
+    }
+
+    #[test]
+    fn spotify_names_outlast_youtubes() {
+        let media = |site: &str, text: &str| MediaMetadata {
+            url: text.into(),
+            title: Some(text.into()),
+            artist: Some(text.into()),
+            thumbnail: Some(text.into()),
+            site: site.into(),
+            ..Default::default()
+        };
+        let mut merged = media("Spotify", "old");
+        merge(&mut merged, media("Youtube", "new"));
+        let expected = MediaMetadata {
+            url: "new".into(),
+            ..media("Spotify", "old")
+        };
+        assert_eq!(merged, expected);
     }
 
     fn progress(downloaded: u64) -> Progress {

@@ -10,6 +10,7 @@ pub enum Source {
     YouTube,
     SoundCloud,
     Bandcamp,
+    Spotify,
     Other,
 }
 
@@ -25,6 +26,8 @@ impl Source {
             Self::SoundCloud
         } else if is("bandcamp.com") {
             Self::Bandcamp
+        } else if is("spotify.com") {
+            Self::Spotify
         } else {
             Self::Other
         }
@@ -35,6 +38,7 @@ impl Source {
             Self::YouTube => "YouTube",
             Self::SoundCloud => "SoundCloud",
             Self::Bandcamp => "Bandcamp",
+            Self::Spotify => "Spotify",
             Self::Other => "Link",
         }
     }
@@ -44,6 +48,7 @@ impl Source {
             Self::YouTube => &icons::YOUTUBE,
             Self::SoundCloud => &icons::SOUNDCLOUD,
             Self::Bandcamp => &icons::BANDCAMP,
+            Self::Spotify => &icons::SPOTIFY,
             Self::Other => &icons::LINK,
         }
     }
@@ -83,6 +88,7 @@ mod tests {
             ("https://youtu.be/1", Source::YouTube),
             ("https://m.soundcloud.com/a/b", Source::SoundCloud),
             ("https://artist.bandcamp.com/album/x", Source::Bandcamp),
+            ("https://open.spotify.com/track/1", Source::Spotify),
             ("https://notyoutube.com/", Source::Other),
             ("https://example.com/?u=https://youtube.com", Source::Other),
         ] {

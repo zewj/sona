@@ -9,7 +9,7 @@ use crate::runner::{self, Update};
 use crate::tools::{self, ToolPaths};
 use crate::{
     Command, Config, DownloadJob, Error, FormatPreset, HistoryEntry, JobId, JobRequest, JobStatus,
-    MediaMetadata, Progress, Quality, QueueEvent, Result, ToolStatus, args, parse,
+    MediaMetadata, Progress, Quality, QueueEvent, Result, ToolStatus, args, parse, spotify,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -146,23 +146,12 @@ impl Work for Programs {
         tools: &ToolPaths,
         config: &Config,
     ) -> Result<Vec<MediaMetadata>> {
-        let (_keep, mut control) = watch::channel(Control::Run);
-        let mut json = String::new();
-        let exit = process::run(
-            &tools.ytdlp,
-            &args::resolve(target, tools, config),
-            &mut control,
-            &mut |line| {
-                json.push_str(line);
-                json.push('\n');
-            },
-        )
-        .await?;
-        match exit {
-            Exit::Success => parse::resolved(&json),
-            Exit::Failed(stderr) => Err(parse::error(&stderr)),
-            Exit::Stopped(_) => Ok(Vec::new()),
+        if spotify::is_link(target) {
+            let song = spotify::song(target, &config.proxy).await?;
+            let results = resolve(&spotify::query(&song), tools, config).await?;
+            return Ok(vec![spotify::pick(song, results)?]);
         }
+        resolve(target, tools, config).await
     }
 
     async fn download(
@@ -175,6 +164,26 @@ impl Work for Programs {
         update: &(dyn Fn(Update) + Send + Sync),
     ) -> JobStatus {
         runner::run(request, tools, config, folder, control, update).await
+    }
+}
+
+async fn resolve(target: &str, tools: &ToolPaths, config: &Config) -> Result<Vec<MediaMetadata>> {
+    let (_keep, mut control) = watch::channel(Control::Run);
+    let mut json = String::new();
+    let exit = process::run(
+        &tools.ytdlp,
+        &args::resolve(target, tools, config),
+        &mut control,
+        &mut |line| {
+            json.push_str(line);
+            json.push('\n');
+        },
+    )
+    .await?;
+    match exit {
+        Exit::Success => parse::resolved(&json),
+        Exit::Failed(stderr) => Err(parse::error(&stderr)),
+        Exit::Stopped(_) => Ok(Vec::new()),
     }
 }
 

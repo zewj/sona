@@ -13,6 +13,7 @@ pub mod parse;
 pub mod process;
 pub mod runner;
 pub mod saving;
+pub mod spotify;
 pub mod tools;
 
 pub use config::Config;

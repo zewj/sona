@@ -13,7 +13,13 @@ pub enum Ingest {
     },
 }
 
-const BARE_SITES: [&str; 4] = ["youtube.com", "youtu.be", "soundcloud.com", "bandcamp.com"];
+const BARE_SITES: [&str; 5] = [
+    "youtube.com",
+    "youtu.be",
+    "soundcloud.com",
+    "bandcamp.com",
+    "spotify.com",
+];
 
 pub fn read(text: &str, site: SearchSite) -> Result<Ingest> {
     let query = text.trim();
@@ -191,6 +197,7 @@ mod tests {
             "m.soundcloud.com/a/b",
             "some-artist.bandcamp.com/album/x",
             "some-artist.bandcamp.com",
+            "open.spotify.com/track/4cOd",
         ] {
             assert_eq!(links(text), [format!("https://{text}")]);
         }
