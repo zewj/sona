@@ -1,0 +1,47 @@
+name: Release
+
+# Run by hand. Publishes the version in Cargo.toml, and creates its tag only once the build passes.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Lets sona.exe start on PCs without the Visual C++ runtime.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sona") | .version')
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::v$version is already released. Raise the version in Cargo.toml first."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p sona
+
+      - name: Publish
+        run: |
+          file="sona-$VERSION-windows-x64.exe"
+          cp target/release/sona.exe "$file"
+          gh release create "v$VERSION" "$file" --target "$GITHUB_SHA" --title "Sona $VERSION" --generate-notes
